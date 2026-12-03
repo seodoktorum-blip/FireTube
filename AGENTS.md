@@ -1,4 +1,4 @@
-Şu an: v1.19.4 telefonda kurulu | Son yapılan: oynatma listesinde sıralama (⋮ menüsüne 4 taşıma seçeneği), telefonda gerçek dokunuşla doğrulandı; commit yok | Sıradaki: commit/push kullanıcı isterse; B5 geçiş sessizliği (günlükte 11 geçiş: 2-17 sn, 3 Ara) değerlendirilecek
+Şu an: v1.19.4 telefonda kurulu, push edildi | Son yapılan: 1.19.3 + 1.19.4 commit + push (70d29c1) | Sıradaki: kullanıcı listede sıralamayı kullansın; B5 geçiş sessizliği izleniyor; TV kutusuna 1.19.4 kurulmadı; GitHub Release istenirse
 
 # FireTube — plan
 
@@ -121,6 +121,7 @@ Faz 4 — geçiş sessizliği (B5): 1.19.3 "geçiş: … sn" satırı yazıyor �
 - [x] Telefonda incelendi: liste sayfasında satırın ⋮ menüsünden ekleme ("Oynatma listesine kaydet") ve silme ("… listesinden kaldır") ÇALIŞIYOR (gerçek dokunuşla denendi, geri alındı; edit_playlist 200). İzleme sayfasındaki liste panelinde mweb hiç öğe menüsü sunmuyor. Sıralama mweb'de yok (ytInitialData'da taşıma eylemi yok)
 - [x] inject: plMenu (⋮ menüsüne YouTube'un kendi öğesinden kopyalanan 4 seçenek, simgesiz; menü yüksekliği büyütülür), plFetchRows (browse VL<liste>, devam sayfaları), plPlan (ACTION_MOVE_VIDEO_BEFORE/AFTER), ytApi (SAPISIDHASH/1P/3P + _u + X-Goog-PageId: sayfanın kendi istek biçimi; yalnız 403 veren sade biçim yetmedi), başarıda yenile + kaydırma konumu; Bridge.toast. Test: inject-playlist.test.js
 - [x] 1.19.4 (versionCode 25) telefonda: "now" listesinde geçici videoyla "En alta taşı" gerçek dokunuşla çalıştı; listeler eski hâline getirildi ("gece"ye dokunulmadı)
+- [x] Commit + push: 70d29c1 (1.19.3 + 1.19.4 birlikte, seodoktorum-blip hesabıyla)
 - Denenmedi: 100'den uzun liste (devam sayfaları), TV kumandasıyla menü, sıralama "Manuel" dışındayken
 - 1.19.3 haftası günlüğü (26 Kas → 3 Ara, 2068 satır): UYARI/HATA/AG 0; 8 renderer öldürmesi hepsi kaldığı yerden; "video yüklenmedi — oynat komutu" 6 kez (hepsi kurtarmadan sonraki geçişlerde, yenilemeye gerek kalmadı); geçiş süreleri 2,2,3,6,9,9,10,10,10,16,17 sn (2'si sessiz)
 
