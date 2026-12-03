@@ -1,5 +1,45 @@
 # Sürüm Geçmişi
 
+## v1.19.4 — 3 Aralık 2026
+- **Oynatma listesinde sıralama:** mobil YouTube sitesi kendi liste sayfasında
+  video eklemeye ve kaldırmaya izin veriyor ama sıralamayı hiç sunmuyor.
+  Kendi listende bir videonun ⋮ menüsüne dört seçenek eklendi: En üste taşı,
+  Bir yukarı taşı, Bir aşağı taşı, En alta taşı. Taşıma YouTube'un kendi
+  liste düzenleme isteğiyle yapılır; sonra sayfa yenilenir ve kaydırma konumu
+  korunur. Olmazsa kısa bir uyarı çıkar.
+
+## v1.19.3 — 26 Kasım 2026
+Telefondaki 27 günlük günlüğün (30 Eki – 26 Kas) incelemesinden çıkan düzeltmeler:
+- **Yenileme freni hatası:** takılma bekçisi tek bir takılmada 10 dakikalık
+  3 yenileme hakkının üçünü birden harcıyordu; sonraki 10 dakikada sayfa
+  kendini yenileyemezdi. Artık bir olay tek hak harcar.
+- **Ölü oynatıcı bekçisi:** izleme sayfasında video hiç yüklenmeden kalırsa
+  (ağ sorununda iki kez görüldü, sayfa kullanıcı dönene kadar sessiz kaldı)
+  önce oynatıcıya "oynat" denir, 60 saniyede sayfa kaldığı saniyeden
+  yenilenir. Aynı video için en çok 2 kez.
+- **Bağlantı bekleniyor bildirimi:** sayfa açılırken YouTube belgesi gelmezse
+  boş koyu ekran kalıyordu, günlüğe de neden yazılmıyordu. Artık 3 saniyede
+  yenileme halkası, 6 saniyede 🛡 rozetinde "bağlanıyor…" ve uyarı çıkar,
+  45 saniyede yükleme baştan denenir; belge isteğinin süresi ve takıldığı
+  aşama (DNS / bağlantı / yanıt) günlüğe yazılır. Belgeyi kendimiz indirmeye
+  12 saniye sınır kondu, sonra WebView'in kendi yüklemesine bırakılır.
+- **Ön script yeniden denemesi:** bağlantı koptu türü hatalarda da (ör. ağ
+  değişirken "connection abort") yeniden denenir; zaman aşımı ve sertifika
+  hatası denenmez. Ana belge 5xx/429 ile dönerse sayfa yeniden denenir.
+- **Bitmiş videoda kurtarma:** video bittikten sonra video motoru ölürse
+  kurtarma son saniyeleri sesli yeniden çalıyordu; artık sayfa duraklatılmış
+  açılır.
+- **Oynatma listesinde yukarı kaydırma:** liste panelinde aşağı inildikten
+  sonra yukarı kaydırmak "aşağı çek-yenile" sanılıp sayfayı yeniliyordu.
+  Artık parmağın altındaki liste aşağı kaydırılmışsa hareket listeye kalır.
+- **Kalite:** kilit ekranı birkaç saniye aydınlanıp sönünce kalite boşuna
+  özgüne dönüp yeniden 144p'ye iniyordu; kilit ekranında özgüne dönüş 10
+  saniye bekler (uygulama açılınca beklemez).
+- **Günlük:** boş belgede (about:blank) betik artık kurulmuyor (yanlış "HATA"
+  satırları); "kalite: 144p" satırı video başına bir kez; siyah ekran
+  ölçümü ikinci ölçümle doğrulanıyor (yükleme anındaki yanlış alarm);
+  otomatik geçişte sıradaki videonun kaç saniyede başladığı yazılıyor.
+
 ## v1.19.2 — 30 Ekim 2026
 - **Akışta yalnız videolar:** ana sayfa ve diğer akışlardaki topluluk
   gönderileri, anketler, anket/geri bildirim kutuları, oyunlar (Playables) ve

@@ -8,6 +8,9 @@
 
   function say(m) { try { if (window.FireTube) window.FireTube.log('[ön] ' + m); } catch (e) {} }
 
+  // Belge geldi: uygulamanın "bağlantı bekleniyor" bildirimi kalkar
+  try { if (window.FireTube && window.FireTube.docArrived) window.FireTube.docArrived(); } catch (e) {}
+
   /* Medya düğmeleri (kulaklık/kilit ekranı): YouTube'un pause/stop
      işleyicisi çağrılırsa bu bir KULLANICI duraklatmasıdır; inject.js
      __uykuUserPauseAt'e bakıp otomatik devamı kapatır. */

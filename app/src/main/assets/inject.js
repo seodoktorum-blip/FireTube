@@ -3,10 +3,23 @@
    gözlemci tüm SPA gezinmeleri boyunca yaşar. */
 (function () {
   if (window.__uykuTube) return;
+  /* Boş belge (about:blank) ya da hata sayfası: bekleyen ilk yükleme iptal
+     olunca / yenilenince onPageFinished gezinme gerçekleşmeden geliyor ve betik
+     boş belgeye enjekte ediliyordu ("hazır" + localStorage reddi, 20 Kas).
+     Burada kurulacak bir şey yok; durum günlüğe bir kez yazılır. */
+  if (!/^https?:$/.test(location.protocol)) {
+    if (!window.__uykuBlank) {
+      window.__uykuBlank = true;
+      try { if (window.FireTube) window.FireTube.log('boş belge (' + location.protocol + ') — betik kurulmadı'); } catch (e) {}
+    }
+    return;
+  }
   window.__uykuTube = true;
 
   var q = function (s) { return document.querySelector(s); };
   var say = function (m) { try { if (window.FireTube) window.FireTube.log(m); } catch (e) {} };
+  // Belge geldi (ön scriptsiz sayfalar için de): "bağlantı bekleniyor" bildirimi kalkar
+  try { if (window.FireTube && window.FireTube.docArrived) window.FireTube.docArrived(); } catch (e) {}
   // Android TV kutusu (Android tarafı bildirir): kumanda gezinmesi ve hız ayarları
   var TV = !!window.__uykuTv;
 
@@ -99,6 +112,31 @@
     } catch (e) {}
     bootStart = null;
   }
+
+  /* İç kaydırma alanı (oynatma listesi paneli, alt sayfalar): Android'in
+     "aşağı çek-yenile"si yalnız sayfanın kendi kaydırmasını bilir; liste aşağı
+     kaydırılmışken yukarı çekmek yenileme sanılıp yakalanıyordu (liste
+     yukarı kaymıyor, sayfa yenileniyordu). Dokunuşta parmağın altındaki en
+     yakın kayan alanın durumu bildirilir: 0 yok, 1 en üstte, 2 yukarıda içerik
+     var. Değişmediyse köprü çağrılmaz. */
+  var touchScrollSent = -1;
+  function innerScrollState(t) {
+    for (var e = t, i = 0; e && e.tagName && i < 40; e = e.parentElement, i++) {
+      if (e === document.documentElement || e === document.body) return 0;
+      if (e.scrollHeight <= e.clientHeight + 1) continue;
+      var oy = '';
+      try { oy = getComputedStyle(e).overflowY; } catch (x) {}
+      if (/(auto|scroll)/.test(oy)) return e.scrollTop > 0 ? 2 : 1;
+    }
+    return 0;
+  }
+  document.addEventListener('touchstart', function (ev) {
+    var s = 0;
+    try { s = innerScrollState(ev.target); } catch (x) {}
+    if (s === touchScrollSent) return;
+    touchScrollSent = s;
+    try { if (window.FireTube && window.FireTube.touchScroll) window.FireTube.touchScroll(s); } catch (x) {}
+  }, { capture: true, passive: true });
 
   // Önceki sayfadan devralınan duraklatma (ön script daha önce korumaya başladı)
   // Dokunuş inject'ten önce geldiyse kilit (holdPause) kalkmıştır ama niyet
@@ -297,12 +335,18 @@
     if (p.getPlaybackQuality() !== 'tiny' && Date.now() - lowRequestedAt > 10000) {
       lowRequestedAt = Date.now();
       p.setPlaybackQualityRange('tiny', 'tiny');
-      say('kalite: 144p (ekran kapalı / arka plan)');
+      // günlüğe video başına bir kez: oynatıcı boşken istek sürer, satır tekrarlanmaz
+      var key = currentVid() || location.pathname;
+      if (key !== lowSaidFor) {
+        lowSaidFor = key;
+        say('kalite: 144p (ekran kapalı / arka plan)');
+      }
     }
   }
-  var lowRequestedAt = 0;
+  var lowRequestedAt = 0, lowSaidFor = null;
   function restoreQuality() {
     lowRequestedAt = 0; // bir sonraki düşürme hemen uygulanabilsin
+    lowSaidFor = null;
     var prev = localStorage.getItem('__uykuQualPrev');
     if (prev === null) return;
     var p = player();
@@ -569,6 +613,186 @@
     }
   }
 
+  /* ---- Oynatma listesinde sıralama ----
+     Mobil YouTube sitesi kendi liste sayfasında video eklemeye ve kaldırmaya
+     izin verir (satırın ⋮ menüsü) ama sıralamayı hiç sunmaz: sayfa verisinde
+     taşıma eylemi yok. Kendi listende satır menüsüne dört seçenek eklenir
+     (YouTube'un kendi menü öğesinden kopyalanır, simgesiz). Taşıma YouTube'un
+     liste düzenleme isteğiyle yapılır (edit_playlist, ACTION_MOVE_VIDEO_*);
+     kimlik başlıkları sayfanın kendi isteklerindekiyle aynı biçimde kurulur.
+     Başarılı olunca sayfa yenilenir ve kaydırma konumu korunur. */
+  function plPlan(rows, i, kind) {
+    var n = rows.length;
+    if (n < 2 || i < 0 || i >= n) return null;
+    var before = kind === 'top' ? 0 : kind === 'up' ? i - 1 : -1;
+    var after = kind === 'bottom' ? n - 1 : kind === 'down' ? i + 1 : -1;
+    if (before >= 0 && before < i) {
+      return { action: 'ACTION_MOVE_VIDEO_BEFORE', setVideoId: rows[i].s, movedSetVideoIdSuccessor: rows[before].s };
+    }
+    if (after > i && after < n) {
+      return { action: 'ACTION_MOVE_VIDEO_AFTER', setVideoId: rows[i].s, movedSetVideoIdPredecessor: rows[after].s };
+    }
+    return null;
+  }
+  function ytCfg(k) { try { return window.ytcfg && window.ytcfg.get ? window.ytcfg.get(k) : null; } catch (e) { return null; } }
+  function ytCookie(n) {
+    var m = document.cookie.match(new RegExp('(?:^|; )' + n + '=([^;]+)'));
+    return m ? m[1] : null;
+  }
+  function ytSha1(s) {
+    return crypto.subtle.digest('SHA-1', new TextEncoder().encode(s)).then(function (buf) {
+      var a = new Uint8Array(buf), h = '';
+      for (var i = 0; i < a.length; i++) h += ('0' + a[i].toString(16)).slice(-2);
+      return h;
+    });
+  }
+  // YouTube API isteği: sayfanın oturumuyla, aynı origin'e (çerezler başka yere gitmez)
+  function ytApi(path, body) {
+    var origin = location.origin, ts = Math.floor(Date.now() / 1000);
+    var ds = String(ytCfg('DATASYNC_ID') || '').split('||');
+    var page = ds[1] ? ds[0] : '', user = ds[1] ? ds[1] : ds[0];
+    var sids = [['SAPISIDHASH', ytCookie('SAPISID') || ytCookie('__Secure-3PAPISID')],
+                ['SAPISID1PHASH', ytCookie('__Secure-1PAPISID')],
+                ['SAPISID3PHASH', ytCookie('__Secure-3PAPISID')]].filter(function (x) { return !!x[1]; });
+    if (!sids.length) return Promise.reject(new Error('oturum açık değil'));
+    return Promise.all(sids.map(function (x) {
+      return ytSha1((user ? user + ' ' : '') + ts + ' ' + x[1] + ' ' + origin).then(function (h) {
+        return x[0] + ' ' + ts + '_' + h + (user ? '_u' : '');
+      });
+    })).then(function (auth) {
+      var hd = {
+        'Content-Type': 'application/json', 'Authorization': auth.join(' '), 'X-Origin': origin,
+        'X-Goog-AuthUser': String(ytCfg('SESSION_INDEX') || 0), 'X-Youtube-Bootstrap-Logged-In': 'true',
+        'X-Youtube-Client-Name': String(ytCfg('INNERTUBE_CONTEXT_CLIENT_NAME') || ''),
+        'X-Youtube-Client-Version': String(ytCfg('INNERTUBE_CONTEXT_CLIENT_VERSION') || '')
+      };
+      if (page) hd['X-Goog-PageId'] = page;
+      if (ytCfg('VISITOR_DATA')) hd['X-Goog-Visitor-Id'] = ytCfg('VISITOR_DATA');
+      var b = { context: ytCfg('INNERTUBE_CONTEXT') };
+      for (var k in body) b[k] = body[k];
+      return fetch('/youtubei/v1/' + path + '?prettyPrint=false',
+          { method: 'POST', credentials: 'include', headers: hd, body: JSON.stringify(b) });
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    });
+  }
+  // Listenin güncel sırası: [{v: videoId, s: setVideoId}] (uzun listede devam sayfalarıyla)
+  function plFetchRows(list) {
+    var rows = [];
+    function collect(o, depth) {
+      var token = null;
+      if (!o || typeof o !== 'object' || depth > 40) return null;
+      if (o.playlistVideoRenderer) {
+        rows.push({ v: o.playlistVideoRenderer.videoId, s: o.playlistVideoRenderer.setVideoId });
+        return null;
+      }
+      if (o.continuationItemRenderer) {
+        var m = /"continuationCommand":\{"token":"([^"]+)"/.exec(JSON.stringify(o.continuationItemRenderer));
+        return m ? m[1] : null;
+      }
+      for (var k in o) token = collect(o[k], depth + 1) || token;
+      return token;
+    }
+    function page(body, left) {
+      return ytApi('browse', body).then(function (j) {
+        var token = collect(j, 0);
+        return token && left > 0 ? page({ continuation: token }, left - 1) : rows;
+      });
+    }
+    return page({ browseId: 'VL' + list }, 30);
+  }
+  var plRow = null, plRowAt = 0, plBusy = false;
+  var PL_MOVES = [['top', 'En üste taşı'], ['up', 'Bir yukarı taşı'], ['down', 'Bir aşağı taşı'], ['bottom', 'En alta taşı']];
+  document.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('ytm-playlist-video-renderer button') : null;
+    if (b) { plRow = b.closest('ytm-playlist-video-renderer'); plRowAt = Date.now(); }
+  }, true);
+  function plToast(m) { try { if (window.FireTube && window.FireTube.toast) window.FireTube.toast(m); } catch (e) {} }
+  function plMove(kind, label) {
+    if (plBusy || !plRow) return;
+    var list, vid, idx;
+    try {
+      list = new URL(location.href).searchParams.get('list');
+      var u = new URL(plRow.querySelector('a[href*="/watch"]').href);
+      vid = u.searchParams.get('v');
+      idx = parseInt(u.searchParams.get('index'), 10) - 1;
+    } catch (e) {}
+    if (!list || !vid) return;
+    plBusy = true;
+    if (label) label.textContent = 'Taşınıyor…';
+    plFetchRows(list).then(function (rows) {
+      var i = rows[idx] && rows[idx].v === vid ? idx : -1;
+      for (var k = 0; i < 0 && k < rows.length; k++) if (rows[k].v === vid) i = k;
+      if (i < 0) throw new Error('video listede bulunamadı');
+      var act = plPlan(rows, i, kind);
+      if (!act) throw new Error('video zaten orada');
+      return ytApi('browse/edit_playlist', { playlistId: list, actions: [act] });
+    }).then(function (j) {
+      if (!j || j.status !== 'STATUS_SUCCEEDED') throw new Error((j && j.status) || 'yanıt yok');
+      say('liste: video taşındı (' + kind + ')');
+      try { sessionStorage.setItem('__uykuPlScroll', JSON.stringify({ list: list, y: window.scrollY || 0 })); } catch (e) {}
+      location.reload();
+    }).catch(function (e) {
+      plBusy = false;
+      say('liste: video taşınamadı (' + kind + ') — ' + (e && e.message));
+      plToast('Taşınamadı: ' + (e && e.message));
+      if (label) label.textContent = 'Taşınamadı';
+    });
+  }
+  // Açık satır menüsüne taşıma seçeneklerini ekler (yalnız kendi listende:
+  // menüde "listeden kaldır" hizmet öğesi varsa)
+  function plMenu() {
+    if (location.pathname !== '/playlist' || !plRow || Date.now() - plRowAt > 120000) return;
+    var box = q('.bottom-sheet-media-menu-item');
+    if (!box || box.querySelector('[data-uyku-tasi]')) return;
+    var items = box.querySelectorAll('ytm-menu-service-item-renderer');
+    var del = null;
+    for (var i = 0; i < items.length; i++) {
+      if (/listesinden kaldır|remove from/i.test(items[i].textContent || '')) del = items[i];
+    }
+    if (!del) return;
+    PL_MOVES.forEach(function (mv) {
+      var it = del.cloneNode(true);
+      it.setAttribute('data-uyku-tasi', mv[0]);
+      var ic = it.querySelector('c3-icon');
+      if (ic) ic.innerHTML = ''; // simge yok; boşluğu hizayı korur
+      var tx = it.querySelector('[role="text"]') || it.querySelector('button') || it;
+      tx.textContent = mv[1];
+      it.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        plMove(mv[0], tx);
+      }, true);
+      box.appendChild(it);
+    });
+    // Sayfa menü yüksekliğini ilk içeriğe göre sabitliyor: yeni seçenekler
+    // kaydırmadan görünsün (ekrana sığdığı kadar)
+    var wrap = box.closest('.ytSpecBottomSheetLayoutContentWrapper');
+    if (wrap) {
+      var add = Math.min(wrap.scrollHeight - wrap.clientHeight, window.innerHeight - 84 - wrap.clientHeight);
+      if (add > 0) {
+        wrap.style.maxHeight = (wrap.clientHeight + add) + 'px';
+        wrap.style.height = wrap.style.maxHeight;
+      }
+    }
+  }
+  // Taşımadan sonraki yenilemede kaydırma konumu geri gelir
+  try {
+    var plSaved = JSON.parse(sessionStorage.getItem('__uykuPlScroll') || 'null');
+    sessionStorage.removeItem('__uykuPlScroll');
+    if (plSaved && plSaved.y > 0 && location.pathname === '/playlist'
+        && new URL(location.href).searchParams.get('list') === plSaved.list) {
+      var plTries = 0;
+      var plRestore = function () {
+        if (document.documentElement.scrollHeight >= plSaved.y + window.innerHeight * 0.6) {
+          window.scrollTo(0, plSaved.y);
+        } else if (++plTries < 20) setTimeout(plRestore, 300);
+      };
+      setTimeout(plRestore, 300);
+    }
+  } catch (e) {}
+
   // "Uygulamada aç" tarzı bantları gizle
   /* Akışta yalnız videolar: topluluk gönderileri, anketler, anket/geri bildirim
      kutuları, oyunlar (Playables) ve tanıtım bantları, içindeki üst düzey akış
@@ -647,19 +871,73 @@
     if (!v || !v.paused) autoStartTries = 0;
   }
 
+  /* Ölü oynatıcı: izleme sayfasında video hiç yüklenmemiş (veri yok, duraklı)
+     kalmışsa ve bunu kullanıcı istememişse hiçbir bekçi devreye girmiyordu —
+     handleStall ve autoStart veri (readyState >= 2) ister, handleBufferStall
+     duraklıyı atlar. 11 Kas 03:03 ve 14 Kas 01:31: ağ sorununda sayfa kullanıcı
+     dönene kadar sessiz kaldı. Önce oynatıcıya "oynat" denir (8. ve 20. sn:
+     sıradaki video yüklenip başlatılmadıysa), 60 sn'de sayfa yenilenir. Aynı
+     video için en çok 2 yenileme: oynatılamayan video döngüye girmesin.
+     Kullanıcı az önce dokunduysa (uyanık) elinin altında yenilenmez. */
+  var deadSince = 0, deadKicks = 0, deadAskedAt = 0;
+  function handleDeadPlayer() {
+    var v = q('video');
+    var dead = location.pathname === '/watch' && !adActive && !userPause
+        && (!v || (v.paused && !v.ended && v.readyState < 2));
+    if (!dead) { deadSince = 0; deadKicks = 0; deadAskedAt = 0; return; }
+    var now = Date.now();
+    if (!deadSince) { deadSince = now; return; }
+    var ms = now - deadSince;
+    if (deadKicks < 2 && ms >= (deadKicks ? 20000 : 8000) && now - lastUser > 4000) {
+      deadKicks++;
+      var p = player();
+      if (p && p.playVideo) {
+        say('video yüklenmedi (' + Math.round(ms / 1000) + ' sn) — oynat komutu gönderildi');
+        try { p.playVideo(); } catch (e) {}
+      }
+      return;
+    }
+    if (ms < 60000 || now - lastUser < 30000) return;
+    if (deadAskedAt && now - deadAskedAt < 180000) return;
+    deadAskedAt = now;
+    var vid = currentVid() || '';
+    var rec = {};
+    try { rec = JSON.parse(sessionStorage.getItem('__uykuDead') || '{}') || {}; } catch (e) {}
+    var n = rec.vid === vid ? (rec.n || 0) : 0;
+    if (n >= 2) return;
+    if (uykuReload('oynatıcı ' + Math.round(ms / 1000) + ' sn\'dir boş (video yüklenmedi) — sayfa yenileniyor')) {
+      try { sessionStorage.setItem('__uykuDead', JSON.stringify({ vid: vid, n: n + 1 })); } catch (e) {}
+    }
+  }
+
   /* Tüm otomatik yenilemeler buradan geçer: 10 dakikada en fazla 3 kez.
-     (Yanlış tetiklenme durumunda bile yenileme döngüsüne girilmesin.) */
+     (Yanlış tetiklenme durumunda bile yenileme döngüsüne girilmesin.)
+     Bekçiler yenileme gerçekleşene kadar her turda çağırır; istek bir kez
+     işlenir (mandal). Mandalsızken tek takılma 3 hakkın üçünü de harcıyor
+     (30 Eki 01:43: aynı satır 3 kez), sonraki 10 dk hiçbir yenileme
+     yapılamıyordu. Yönlendirme gerçekleşmezse (yeni belge gelmedi, sayfa hâlâ
+     ayakta) mandal 3 dk sonra kalkar. */
+  var reloadAskedAt = 0, reloadWaitsOnline = false, reloadRefusedSaidAt = 0;
   function uykuReload(reason) {
     var now = Date.now();
+    if (reloadAskedAt) {
+      // ağ bekleniyorsa bağlantı gelene kadar; 'online' olayı kaçtıysa aşağıdan sürer
+      if (reloadWaitsOnline ? navigator.onLine === false : now - reloadAskedAt < 180000) return true;
+    }
     var times = [];
     try { times = JSON.parse(sessionStorage.getItem('__uykuRL') || '[]'); } catch (e) {}
     times = times.filter(function (t) { return now - t < 600000; });
     if (times.length >= 3) {
-      say('otomatik yenileme sınırı doldu (10 dk/3) — yenilenmedi: ' + reason);
+      if (now - reloadRefusedSaidAt > 60000) {
+        reloadRefusedSaidAt = now;
+        say('otomatik yenileme sınırı doldu (10 dk/3) — yenilenmedi: ' + reason);
+      }
       return false;
     }
     times.push(now);
     try { sessionStorage.setItem('__uykuRL', JSON.stringify(times)); } catch (e) {}
+    reloadAskedAt = now;
+    reloadWaitsOnline = false;
     var target = resumeUrl();
     var go = function () {
       if (target) location.replace(target); else location.reload();
@@ -667,9 +945,13 @@
     // Ağ yokken yenilemek WebView'i hata sayfasında bırakıyordu: bağlantıyı bekle
     // (navigator.onLine'ı Android tarafı ağ durumuna göre günceller)
     if (navigator.onLine === false) {
+      reloadWaitsOnline = true;
       say(reason + ' — ağ yok, bağlantı gelince yenilenecek');
       window.addEventListener('online', function once() {
         window.removeEventListener('online', once);
+        if (!reloadWaitsOnline) return; // bu arada başka yoldan yenilendi
+        reloadWaitsOnline = false;
+        reloadAskedAt = Date.now(); // mandal bağlantının geldiği andan sayılır
         setTimeout(go, 1500);
       });
       return true;
@@ -685,17 +967,17 @@
   function resumeUrl() {
     try {
       var v = q('video');
-      if (location.pathname !== '/watch' || !v || v.ended) return null;
+      if (location.pathname !== '/watch' || (v && v.ended)) return null;
       var u = new URL(location.href);
       var t;
-      if (adActive) {
-        // Reklam sırasında v.currentTime reklamın konumu: reklamdan önceki son
-        // içerik konumu kullanılır (aynı video, 10 dk'dan taze)
+      if (v && !adActive && isFinite(v.duration) && v.duration > 0) {
+        t = Math.floor(v.currentTime) - 3;
+      } else {
+        // Reklam sırasında v.currentTime reklamın konumu; oynatıcı boşken
+        // (kaynak düştü, video öğesi yok) konum hiç yok: son içerik konumu
+        // kullanılır (aynı video, 10 dk'dan taze). Canlı yayında kayıt tutulmaz.
         if (lastContent.vid !== u.searchParams.get('v') || Date.now() - lastContent.at > 600000) return null;
         t = Math.floor(lastContent.t) - 3;
-      } else {
-        if (!isFinite(v.duration) || v.duration <= 0) return null;
-        t = Math.floor(v.currentTime) - 3;
       }
       if (t < 10) return null;
       u.searchParams.set('t', t + 's');
@@ -780,6 +1062,26 @@
 
   /* Video bitince müdahale YOK: YouTube'un kendi autoplay ayarı kapalıysa
      video bitince durması doğrudur; açıksa YouTube kendisi sıradakine geçer. */
+
+  /* Teşhis: otomatik geçişte sıradaki videonun kaç saniye sonra başladığı
+     (aradaki sessizlik) günlüğe yazılır — dakikalık nabızdan yalnız tahmin
+     edilebiliyordu. Kullanıcı kendi geçtiyse ya da aynı video yeniden
+     oynadıysa yazılmaz; araya reklam girdiyse süre içeriğin başlamasına kadardır. */
+  var endedAt = 0, endedVid = null;
+  document.addEventListener('ended', function (e) {
+    if (adActive || !e.target || e.target.tagName !== 'VIDEO' || location.pathname !== '/watch') return;
+    endedAt = Date.now();
+    endedVid = currentVid();
+  }, true);
+  document.addEventListener('playing', function (e) {
+    if (!endedAt || adActive || !e.target || e.target.tagName !== 'VIDEO') return;
+    var gap = Date.now() - endedAt, from = endedVid, vid = currentVid();
+    var touched = lastUser >= endedAt;
+    endedAt = 0;
+    endedVid = null;
+    if (touched || !vid || vid === from || location.pathname !== '/watch') return;
+    say('geçiş: sıradaki video ' + Math.round(gap / 1000) + ' sn sonra başladı' + (e.target.muted ? ' (sessiz)' : ''));
+  }, true);
 
   /* Güvence süpürmesi: YouTube kendi verisini sonradan yeniden atayıp
      reklam alanlarını geri getirebilir (ön script'in setter tuzağını
@@ -1204,7 +1506,7 @@
   var CHECKS = [
     ['sweep', sweepPlayerResponse], ['gozlemci', observePlayer], ['reklam', handleAd],
     ['diyalog', handleDialogs], ['durma', handleStall], ['takilma', handleBufferStall],
-    ['otobaslat', autoStart], ['videosonu', checkStopAtEnd],
+    ['otobaslat', autoStart], ['olu', handleDeadPlayer], ['videosonu', checkStopAtEnd],
     ['kalite', checkQuality], ['sponsor', checkSponsor], ['sesac', checkAutoMuted], ['tv', tvCheck],
   ];
   function runChecks() {
@@ -1233,6 +1535,7 @@
     run('clutter', hideClutter);
     run('videodisi', hideNonVideo);
     run('openapp', hideOpenApp);
+    run('liste', plMenu);
   }
 
   /* Ekran kapalıyken tarayıcı zamanlayıcıları kısıtlanır; Android tarafı

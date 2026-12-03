@@ -38,8 +38,11 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 - Sayfa 2 dakika yanıt vermezse aynı kurtarma devreye girer.
 - Akış takılınca önce dürtülür, 2,5 dakikada düzelmezse sayfa yenilenir.
 - **Boş sayfa bekçisi:** YouTube sayfası 30 saniye içinde çizilmezse takıldığı adım günlüğe yazılır ve sayfa yenilenir.
-- Sayfa açılırken bağlantı kurulamazsa ön script birkaç saniye arayla yeniden denenir (ön scriptsiz sayfa reklam verisi alır).
-- **Döngü freni:** otomatik yenilemeler 10 dakikada en fazla 3 kez — yanlış tetikleme bile gece boyu kesinti yaratamaz.
+- Sayfa açılırken bağlantı kurulamaz ya da koparsa ön script birkaç saniye arayla yeniden denenir (ön scriptsiz sayfa reklam verisi alır). Belge 12 saniyede gelmezse WebView'in kendi yüklemesine bırakılır.
+- **Bağlantı bekleniyor:** sayfa 6 saniyede gelmezse 🛡 rozetinde "bağlanıyor…" ve kısa bir uyarı görünür; 45 saniyede gelmezse yükleme baştan denenir. Sunucu hatasında (5xx) da yeniden denenir.
+- **Ölü oynatıcı bekçisi:** izleme sayfasında video hiç yüklenmeden kalırsa önce oynatıcıya "oynat" denir, 60 saniyede sayfa kaldığı saniyeden yenilenir (aynı video için en çok 2 kez).
+- Video bittikten sonra kurtarma gerekirse sayfa duraklatılmış açılır (bitmiş video gece yeniden çalmaz).
+- **Döngü freni:** otomatik yenilemeler 10 dakikada en fazla 3 kez — yanlış tetikleme bile gece boyu kesinti yaratamaz. Tek bir olay tek hak harcar.
 - Not: MIUI/HyperOS ekran kapalıyken çok işlemci kullanan video motorunu gece bir kez öldürebiliyor (pil muafiyeti bunu önlemiyor); uygulama birkaç saniyede kaldığı yerden sürdürür.
 
 ### Hız ve pil
@@ -51,6 +54,7 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 
 ### Diğer
 
+- **Oynatma listesinde sıralama:** kendi listende videonun ⋮ menüsünde En üste / Bir yukarı / Bir aşağı / En alta taşı (mobil YouTube sitesinde bu yok).
 - **Google girişi uygulamada kalır:** Google'ın ülke alan adları (`accounts.google.com.tr`, `accounts.google.by` vb.) tarayıcıya gitmez; giriş Chrome'da bitip YouTube uygulamasını açmaz.
 - **Aşağı çek → yenile** (orijinal YouTube uygulamasındaki gibi), tam ekran video, geri tuşu ile gezinme, reklam sayacı.
 - **Kara kutu:** uygulama kendi günlüğünü `files/uyku.log`'a yazar (nabız + olaylar + açılışta önceki kapanma nedenleri ve WebView sürümü; TV'de Geri kararları ve kumandanın alışılmadık tuşları); logcat silinse bile olan biten incelenebilir.

@@ -91,6 +91,21 @@ public class MainActivity extends Activity {
     private android.net.ConnectivityManager.NetworkCallback netCallback;
     private long lastRewriteFailLogAt = 0;
 
+    /* Ana belge bekleniyor (istek başladı, belge henüz gelmedi). Gecikince boş
+       koyu ekran yerine yenileme halkası + "bağlantı bekleniyor" gösterilir,
+       çok gecikince yükleme baştan denenir (20 Kas 04:18: beş açılışta belge
+       gelmedi, ekranda ve günlükte hiçbir iz yoktu). */
+    private static final long SLOW_SPINNER_MS = 3_000;
+    private static final long SLOW_NOTICE_MS = 6_000;
+    private static final long SLOW_RETRY_MS = 45_000;
+    private volatile long docPendingSince = 0; // elapsedRealtime; 0 = bekleyen yok
+    private volatile String docPendingUrl = null;
+    private boolean slowSpinner = false;
+    private boolean slowNotice = false;
+    // parmağın altındaki iç kaydırma alanı: 0 yok, 1 en üstte, 2 yukarıda içerik var
+    private volatile int touchInnerScroll = 0;
+    private volatile long lastPageToastAt = 0;
+
     // v1.15: kalıcı ayarlar (menüden aç/kapa), düşük kalite kipi, SponsorBlock
     private android.content.SharedPreferences prefs;
     private boolean prefLowQuality = true;
@@ -127,10 +142,16 @@ public class MainActivity extends Activity {
         swipe.setColorSchemeColors(Color.parseColor("#C5221F"));
         swipe.setOnRefreshListener(() -> {
             web.reload();
-            // güvenlik: sayfa bitmese bile gösterge 4 sn sonra kendini kapar
-            swipe.postDelayed(() -> swipe.setRefreshing(false), 4000);
+            // güvenlik: sayfa bitmese bile gösterge 4 sn sonra kendini kapar;
+            // belge hâlâ bekleniyorsa açık kalır (belge gelince docSettled kapatır)
+            swipe.postDelayed(() -> {
+                if (docPendingSince == 0) swipe.setRefreshing(false);
+                else slowSpinner = true;
+            }, 4000);
         });
-        swipe.setOnChildScrollUpCallback((parent, child) -> web.canScrollVertically(-1));
+        // İç kayan alan (oynatma listesi paneli) aşağı kaydırılmışsa yukarı çekmek
+        // o alana aittir, yenileme değil (sayfa bunu dokunuşta bildirir: touchScroll)
+        swipe.setOnChildScrollUpCallback((parent, child) -> web.canScrollVertically(-1) || touchInnerScroll == 2);
         webBox = new FrameLayout(this);
         swipe.addView(webBox, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -379,46 +400,117 @@ public class MainActivity extends Activity {
         return res;
     }
 
+    /* Belge isteğinin izi: süre dolunca hangi aşamada kaldığı günlüğe yazılır ve
+       askıdaki bağlantı kapatılır (okuma/bağlanma böylece sonlanır). */
+    private static final class DocFetch {
+        volatile String phase = "başlangıç";
+        volatile java.net.HttpURLConnection conn;
+        volatile boolean abandoned;
+        volatile int attempts;
+
+        void abandon() {
+            abandoned = true;
+            java.net.HttpURLConnection c = conn;
+            if (c != null) {
+                try {
+                    c.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String secs(long ms) {
+        return String.format(Locale.ROOT, "%.1f", ms / 1000.0);
+    }
+
     /* Ana HTML belgesini kendimiz indirir, <head>'in hemen sonrasına
        preinject.js'i gömer ve değiştirilmiş belgeyi döndürür. Hata olursa
-       null döner ve WebView normal şekilde yükler. */
-    private WebResourceResponse rewriteHtml(String urlStr) {
-        long start = android.os.SystemClock.elapsedRealtime();
+       null döner ve WebView normal şekilde yükler. Toplam süre sınırlıdır
+       (FetchPolicy.BUDGET_MS): bu yöntem WebView'in ağ iş parçacığını tutar;
+       yanıtsız kalan istek (DNS/bağlanma) sayfayı süresiz boş bırakıyordu. */
+    private WebResourceResponse rewriteHtml(final String urlStr) {
+        final long start = android.os.SystemClock.elapsedRealtime();
+        final DocFetch f = new DocFetch();
+        try {
+            WebResourceResponse r = Bounded.call(() -> rewriteHtmlRetrying(urlStr, start, f),
+                    FetchPolicy.BUDGET_MS, f::abandon);
+            long ms = android.os.SystemClock.elapsedRealtime() - start;
+            if (r != null && (ms >= 3000 || f.attempts > 1)) {
+                appLog("BELGE: " + secs(ms) + " sn'de geldi" + (f.attempts > 1 ? " (" + f.attempts + ". deneme)" : ""));
+            }
+            return r;
+        } catch (java.util.concurrent.TimeoutException e) {
+            Log.w(TAG, "html yeniden yazma: süre doldu (aşama: " + f.phase + ") — normal yükleme");
+            appLog("UYARI: YouTube belgesi " + (FetchPolicy.BUDGET_MS / 1000) + " sn'de gelmedi (aşama: " + f.phase
+                    + ", " + f.attempts + ". deneme) — WebView'in kendi yüklemesine bırakıldı; sayfa ön scriptsiz açılabilir");
+            return null;
+        } catch (Exception e) {
+            Log.w(TAG, "html yeniden yazma: beklenmeyen hata " + e);
+            return null;
+        }
+    }
+
+    /* Bağlantı kurulamadı / koptu türü hatalarda kısa arayla yeniden dener:
+       gece kurtarmasında ağ birkaç sn geç gelebiliyor (24 Eki: DNS çözülemedi,
+       WebView 2 sn sonra açabildi), ağ değişirken soket kopuyor (14 Kas) ve ön
+       scriptsiz sayfa tüm oturum reklam verisi alır. */
+    private WebResourceResponse rewriteHtmlRetrying(String urlStr, long start, DocFetch f) {
         for (int attempt = 1; ; attempt++) {
+            f.attempts = attempt;
             try {
-                WebResourceResponse r = rewriteHtmlOnce(urlStr);
-                if (attempt > 1 && r != null) appLog("ön script " + attempt + ". denemede eklendi");
+                WebResourceResponse r = rewriteHtmlOnce(urlStr, f);
+                if (f.abandoned) {
+                    // süre doldu, WebView kendi yüklüyor: bu yanıt artık kullanılmayacak
+                    if (r != null && r.getData() != null) {
+                        try {
+                            r.getData().close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    return null;
+                }
                 return r;
             } catch (Exception e) {
-                // Bağlantı kurulamadıysa kısa arayla yeniden dene: gece kurtarmasında
-                // ağ birkaç sn geç gelebiliyor (24 Eki: DNS çözülemedi, WebView 2 sn
-                // sonra açabildi) ve ön scriptsiz sayfa tüm oturum reklam verisi alır.
-                boolean noConnection = e instanceof java.net.UnknownHostException
-                        || e instanceof java.net.ConnectException
-                        || e instanceof java.net.NoRouteToHostException;
-                if (noConnection && attempt < 3 && android.os.SystemClock.elapsedRealtime() - start < 25_000) {
-                    Log.w(TAG, "html yeniden yazma: bağlantı yok (" + e.getMessage() + ") — yeniden denenecek");
-                    android.os.SystemClock.sleep(2000);
+                if (f.abandoned) return null; // bağlantıyı biz kapattık
+                long elapsed = android.os.SystemClock.elapsedRealtime() - start;
+                if (FetchPolicy.shouldRetry(e, attempt, elapsed)) {
+                    Log.w(TAG, "html yeniden yazma: " + e + " — yeniden denenecek");
+                    android.os.SystemClock.sleep(FetchPolicy.RETRY_GAP_MS);
+                    if (f.abandoned) return null;
                     continue;
                 }
-                Log.w(TAG, "html yeniden yazma başarısız (" + e.getMessage() + ") — normal yükleme");
+                Log.w(TAG, "html yeniden yazma başarısız (" + e + ") — normal yükleme");
                 long now = System.currentTimeMillis();
                 if (now - lastRewriteFailLogAt > 60_000) {
                     lastRewriteFailLogAt = now;
                     appLog("UYARI: ön script eklenemedi (" + e.getClass().getSimpleName() + ": "
-                            + e.getMessage() + ", " + attempt + " deneme) — sayfa ön scriptsiz açılıyor");
+                            + e.getMessage() + "; aşama: " + f.phase + ", " + attempt + " deneme, "
+                            + secs(elapsed) + " sn) — sayfa ön scriptsiz açılıyor");
                 }
                 return null;
             }
         }
     }
 
-    private WebResourceResponse rewriteHtmlOnce(String urlStr) throws Exception {
+    private WebResourceResponse rewriteHtmlOnce(String urlStr, DocFetch f) throws Exception {
         java.net.HttpURLConnection c = null;
         try {
             java.net.URL url = new java.net.URL(urlStr);
+            // Ad çözümleme ayrı adım: takılırsa günlükte görünsün (sonuç sistem
+            // önbelleğinde kalır, bağlantı yeniden sormaz)
+            f.phase = "DNS";
+            java.net.InetAddress[] addrs = java.net.InetAddress.getAllByName(url.getHost());
+            int v6 = 0;
+            for (java.net.InetAddress a : addrs) {
+                if (a instanceof java.net.Inet6Address) v6++;
+            }
+            f.phase = "bağlantı (" + addrs.length + " adres" + (v6 > 0 ? ", " + v6 + " IPv6" : "") + ")";
             c = (java.net.HttpURLConnection) url.openConnection();
-            c.setConnectTimeout(10000);
+            f.conn = c;
+            // bağlanma süresi adres başınadır (adresler sırayla denenir); toplamı
+            // FetchPolicy.BUDGET_MS sınırlar
+            c.setConnectTimeout(5000);
             c.setReadTimeout(15000);
             // Yönlendirme İZLENMEZ: izlenseydi hedefin içeriği (ör. accounts.google.com)
             // orijinal adresin origin'i altında sunulurdu.
@@ -430,7 +522,10 @@ public class MainActivity extends Activity {
             String cookies = CookieManager.getInstance().getCookie(urlStr);
             if (cookies != null) c.setRequestProperty("Cookie", cookies);
 
+            c.connect();
+            f.phase = "yanıt bekleniyor";
             int code = c.getResponseCode();
+            f.phase = "gövde";
             storeCookies(urlStr, c);
             if (code >= 300 && code < 400) {
                 String loc = c.getHeaderField("Location");
@@ -443,7 +538,10 @@ public class MainActivity extends Activity {
                 return htmlResponse("<!doctype html><script>location.replace("
                         + org.json.JSONObject.quote(target) + ")</script>");
             }
-            if (code != 200) return null;
+            if (code != 200) {
+                appLog("BELGE: HTTP " + code + " — WebView'in kendi yüklemesine bırakıldı");
+                return null;
+            }
 
             // Yalnız <head> etiketine kadar okunur (genelde ilk parça); ön script
             // araya eklenir, gerisi ağdan AKARAK verilir: WebView belgenin tamamını
@@ -460,6 +558,7 @@ public class MainActivity extends Activity {
             }
             if (gt < 0) {
                 in.close();
+                appLog("BELGE: <head> bulunamadı (" + len + " bayt) — WebView'in kendi yüklemesine bırakıldı");
                 return null;
             }
             byte[] script = ("<script>" + tvFlagsScript() + filter.bootScript() + holdBootScript() + preinjectSrc + "</script>")
@@ -529,10 +628,13 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse("text/plain", "utf-8",
                             new ByteArrayInputStream(new byte[0]));
                 }
+                boolean mainDoc = request.isForMainFrame() && "GET".equals(request.getMethod());
+                // ana belge isteği başladı: belge gecikirse bildirim gösterilir (checkSlowLoad)
+                if (mainDoc && us.startsWith("http")) markDocPending(us);
                 // Ana belge (HTML) isteklerini kendimiz indirip <head>'in başına
                 // preinject.js gömeriz: script YouTube'un kodundan ÖNCE çalışır ve
                 // player verisinden reklam alanlarını siler (masaüstü eklenti tekniği).
-                if (request.isForMainFrame() && "GET".equals(request.getMethod()) && preinjectSrc != null) {
+                if (mainDoc && preinjectSrc != null) {
                     if (host.endsWith("youtube.com") && !us.contains("/embed/")) {
                         WebResourceResponse rewritten = rewriteHtml(us);
                         if (rewritten != null) return rewritten;
@@ -579,6 +681,23 @@ public class MainActivity extends Activity {
                 mainFrameError = true;
                 failedUrl = request.getUrl().toString();
                 appLog("AG: sayfa yüklenemedi (" + error.getErrorCode() + " " + error.getDescription() + ")");
+                docSettled(false);
+                scheduleNetRetry();
+            }
+
+            /* Ana belge sunucu hatasıyla (5xx / 429) dönerse sayfa YouTube'un hata
+               belgesinde kalırdı: ağ hatası gibi geri çekilmeli yeniden denenir. */
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            WebResourceResponse errorResponse) {
+                super.onReceivedHttpError(view, request, errorResponse);
+                if (!request.isForMainFrame()) return;
+                int code = errorResponse.getStatusCode();
+                boolean retry = FetchPolicy.retryHttp(code);
+                appLog("AG: sayfa HTTP " + code + " ile döndü" + (retry ? " — yeniden denenecek" : ""));
+                if (!retry) return;
+                mainFrameError = true;
+                failedUrl = request.getUrl().toString();
                 scheduleNetRetry();
             }
 
@@ -586,12 +705,25 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url != null && url.startsWith("http")) lastUrl = url;
-                if (swipe != null) swipe.setRefreshing(false);
                 positionChip(url);
-                if (mainFrameError) return; // hata sayfası: enjekte etme, yeniden deneme bekliyor
-                if (netRetries > 0) appLog("AG: sayfa yeniden yüklendi");
-                netRetries = 0;
-                bridgeHandler.removeCallbacks(netRetry);
+                if (mainFrameError) { // hata sayfası: enjekte etme, yeniden deneme bekliyor
+                    if (swipe != null) swipe.setRefreshing(false);
+                    docSettled(false);
+                    return;
+                }
+                /* Ana belge hâlâ bekleniyorken gelen "bitti", gerçekleşmemiş bir
+                   gezinmenin bildirimidir: bekleyen yükleme iptal edilip yeniden
+                   başlatılınca (aşağı çek-yenile, 45 sn yeniden denemesi) WebView eskisi
+                   için de onPageFinished çağırıyor. Yeni yükleme sürüyor: yeniden deneme
+                   sayacı ve bekleme bildirimi korunur. Betik yine enjekte edilir
+                   (zararsız: boş belgede kurulmaz, kurulu sayfada yinelenmez). */
+                boolean stillLoading = docPendingSince != 0;
+                if (!stillLoading) {
+                    if (swipe != null) swipe.setRefreshing(false);
+                    if (netRetries > 0) appLog("AG: sayfa yeniden yüklendi");
+                    netRetries = 0;
+                    bridgeHandler.removeCallbacks(netRetry);
+                }
                 if (injectSrc != null) view.evaluateJavascript(tvFlagsScript() + injectSrc, null);
                 ensureDarkTheme(); // sonraki yüklemeler için (çıkış/girişte çerez yenilenebilir)
                 // yeni sayfa kalite kipini bilmez: her yüklemede bildirilir
@@ -619,6 +751,7 @@ public class MainActivity extends Activity {
                 super.doUpdateVisitedHistory(view, url, isReload);
                 if (url != null && url.startsWith("http")) lastUrl = url;
                 positionChip(url);
+                docSettled(true); // gezinme gerçekleşti: belge geldi
             }
 
             /* Video motoru (renderer) çökince WebView simsiyah kalır ve ses ölür.
@@ -650,6 +783,80 @@ public class MainActivity extends Activity {
        video kaldığı yerden devam eder). */
     public void appLog(String m) {
         AppLog.write(this, m);
+    }
+
+    /* --- Ana belge bekleme durumu ---
+       shouldInterceptRequest (ağ iş parçacığı) isteğin başladığını işaretler;
+       belge gelince (gezinme gerçekleşti / ön script çalıştı) ya da yükleme
+       hatayla bitince kalkar. Arada: 3 sn'de yenileme halkası, 6 sn'de
+       "bağlantı bekleniyor" + günlük, 45 sn'de yükleme baştan başlatılır
+       (yanıtsız kalan bağlantı denemesi yerine taze bir deneme). */
+    private final Runnable slowLoadCheck = this::checkSlowLoad;
+
+    private void markDocPending(String url) {
+        docPendingUrl = url;
+        docPendingSince = android.os.SystemClock.elapsedRealtime();
+        bridgeHandler.removeCallbacks(slowLoadCheck);
+        bridgeHandler.postDelayed(slowLoadCheck, SLOW_SPINNER_MS);
+    }
+
+    private void docSettled(boolean arrived) {
+        long since = docPendingSince;
+        docPendingSince = 0;
+        bridgeHandler.removeCallbacks(slowLoadCheck);
+        if (slowSpinner) {
+            slowSpinner = false;
+            if (swipe != null) swipe.setRefreshing(false);
+        }
+        if (slowNotice) {
+            slowNotice = false;
+            if (arrived && since > 0) {
+                appLog("AG: sayfa " + secs(android.os.SystemClock.elapsedRealtime() - since) + " sn sonra geldi");
+            }
+            if (chip != null) updateChip();
+        }
+    }
+
+    private void checkSlowLoad() {
+        long since = docPendingSince;
+        if (since == 0 || web == null || isFinishing() || isDestroyed()) return;
+        if (web.getProgress() >= 100) { // geri bildirim kaçmış: süren bir yükleme yok
+            docSettled(false);
+            return;
+        }
+        long ms = android.os.SystemClock.elapsedRealtime() - since;
+        if (ms >= SLOW_RETRY_MS) {
+            retrySlowLoad(ms);
+            return;
+        }
+        if (!slowSpinner && activityStarted && swipe != null) {
+            slowSpinner = true;
+            swipe.setRefreshing(true);
+        }
+        if (ms >= SLOW_NOTICE_MS && !slowNotice) {
+            slowNotice = true;
+            appLog("AG: sayfa " + (ms / 1000) + " sn'dir gelmedi — bekleniyor");
+            updateChip();
+            if (activityStarted) {
+                Toast.makeText(this, "YouTube yanıt vermiyor — bağlantı bekleniyor…", Toast.LENGTH_LONG).show();
+            }
+        }
+        bridgeHandler.postDelayed(slowLoadCheck, ms < SLOW_NOTICE_MS ? Math.max(SLOW_NOTICE_MS - ms, 250) : 3000);
+    }
+
+    private void retrySlowLoad(long ms) {
+        if (netRetries >= 12) {
+            appLog("AG: yeniden deneme sınırı doldu (12)");
+            docSettled(false);
+            return;
+        }
+        netRetries++;
+        String u = docPendingUrl != null ? docPendingUrl : (lastUrl != null ? lastUrl : START_URL);
+        appLog("AG: sayfa " + (ms / 1000) + " sn'dir gelmedi — yeniden deneniyor (" + netRetries + ")");
+        // yeni yükleme bekleyeni iptal eder; isteği başlayınca süre yeniden işaretlenir
+        docPendingSince = android.os.SystemClock.elapsedRealtime();
+        web.loadUrl(u);
+        bridgeHandler.postDelayed(slowLoadCheck, 3000);
     }
 
     private static long lastRebuildAt = 0;
@@ -702,9 +909,24 @@ public class MainActivity extends Activity {
             PlaybackService.onPlayState(false);
             bridgeHandler.removeCallbacks(delayedServiceStop);
             bridgeHandler.postDelayed(delayedServiceStop, 5 * 60 * 1000L);
-            String url = resumeUrl(lastUrl != null ? lastUrl : START_URL);
-            if (url.contains("&t=") || url.contains("?t=")) {
-                appLog("KURTARMA: kaldığı yerden → " + url.replaceAll(".*[?&]t=", "t="));
+            /* Video bitmiş duruyorsa (sıradakine geçmiyor) sayfa duraklatılmış
+               açılır: yoksa kurtarma bitmiş videonun son saniyelerini — son konum
+               bayatladıysa (3 dk) videonun tamamını — gece yeniden sesli çalıyordu
+               (24 Kas 05:42: bitişten 66 sn sonra son 4 sn). */
+            boolean ended = Recovery.openPaused(PlaybackService.endedSince(),
+                    android.os.SystemClock.elapsedRealtime());
+            PlaybackService.clearEnded();
+            String base = lastUrl != null ? lastUrl : START_URL;
+            String url;
+            if (ended) {
+                url = withoutStart(base);
+                PlaybackService.setHold(true, "video bitti");
+                appLog("KURTARMA: video bitmişti — sayfa duraklatılmış açılıyor");
+            } else {
+                url = resumeUrl(base);
+                if (url.contains("&t=") || url.contains("?t=")) {
+                    appLog("KURTARMA: kaldığı yerden → " + url.replaceAll(".*[?&]t=", "t="));
+                }
             }
             bridgeHandler.removeCallbacks(loadPending);
             createWebView();
@@ -825,6 +1047,30 @@ public class MainActivity extends Activity {
             PlaybackService.setHold(on);
         }
 
+        @JavascriptInterface
+        public void touchScroll(int state) {
+            touchInnerScroll = state;
+        }
+
+        // Sayfadan kısa bildirim (ör. listede taşıma başarısız); uzunluk ve sıklık sınırlı
+        @JavascriptInterface
+        public void toast(String msg) {
+            if (msg == null) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastPageToastAt < 1500) return;
+            lastPageToastAt = now;
+            final String m = msg.length() > 80 ? msg.substring(0, 80) + "…" : msg;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, m, Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        // Belge geldi: ön script <head>'in başında, inject.js kurulurken çağırır
+        @JavascriptInterface
+        public void docArrived() {
+            runOnUiThread(() -> docSettled(true));
+        }
+
         // inject.js önyükleme kilidini devralırken Java'nın güncel niyetini sorar
         @JavascriptInterface
         public boolean isHold() {
@@ -912,7 +1158,8 @@ public class MainActivity extends Activity {
 
     public void updateChip() {
         String t = PlaybackService.timerText();
-        chip.setText("🛡 " + blocked.get() + (t.isEmpty() ? "" : "  ⏱ " + t));
+        chip.setText("🛡 " + blocked.get() + (t.isEmpty() ? "" : "  ⏱ " + t)
+                + (slowNotice ? "  ⏳ bağlanıyor…" : ""));
     }
 
     /* Video sayfasında gösterge videonun en üst kenarına (çakışmasın diye),
@@ -1234,6 +1481,14 @@ public class MainActivity extends Activity {
     }
 
     private void checkBlank(String tag) {
+        checkBlank(tag, false);
+    }
+
+    /* confirm=false: ilk ölçüm. Siyah çıkarsa günlüğe yazılmadan 6 sn sonra bir
+       kez daha ölçülür: koyu temada yüklenmekte olan sayfa (siyah oynatıcı +
+       koyu iskelet) tek ölçümde "SİYAH" görünüyordu (24 Kas 18:35, video 1 sn
+       sonra açıldı). Kalıcı siyah ekran iki ölçümde de siyahtır. */
+    private void checkBlank(String tag, boolean confirm) {
         if (Build.VERSION.SDK_INT < 26 || web == null || isDestroyed()) return;
         // ölçüm sırasında uygulama yeniden arka plana geçtiyse (ekran birkaç sn
         // açılıp kapandı) pencerenin yüzeyi yoktur: ölçülecek bir şey yok
@@ -1273,6 +1528,10 @@ public class MainActivity extends Activity {
                 double frac = n == 0 ? 0 : bright / (double) n;
                 final String verdict = frac < 0.002 ? "SİYAH" : "normal";
                 if (frac >= 0.002) return; // normal: günlüğe yazma
+                if (!confirm) {
+                    bridgeHandler.postDelayed(() -> checkBlank(tag + " (6 sn sonra yine)", true), 6000);
+                    return;
+                }
                 final String pct = String.format(Locale.ROOT, "%.2f%%", frac * 100);
                 // sayfa canlı mı? (renderer yanıt veriyor mu, video durumu)
                 web.evaluateJavascript("(window.__uykuStatus?window.__uykuStatus():'inject-yok')"
@@ -1280,6 +1539,9 @@ public class MainActivity extends Activity {
                         v -> appLog("SIYAH-TEST " + tag + ": parlak=" + pct + " → " + verdict
                                 + " | " + state + " | sayfa: " + v));
             }, new android.os.Handler(android.os.Looper.getMainLooper()));
+        } catch (IllegalArgumentException e) {
+            // pencerenin yüzeyi yok: uygulama tam o an arka plana geçti (23 Kas 12:41) — ölçülecek bir şey yok
+            Log.d(TAG, "SIYAH-TEST " + tag + ": yüzey yok — atlandı");
         } catch (Exception e) {
             appLog("SIYAH-TEST " + tag + ": hata " + e);
         }
@@ -1292,6 +1554,8 @@ public class MainActivity extends Activity {
        Aynı yerde arka plan kipi de izlenir (ekran kapalı ya da uygulama arka
        planda): sayfa o sırada sık denetim ve görsel temizliği bırakır. */
     private Boolean backgroundMode = null;
+    private Boolean qualityWant = null; // istenen kip ve ne zamandır aynı olduğu
+    private long qualityWantSince = 0;
 
     void updateQualityMode() {
         boolean interactive = ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
@@ -1300,11 +1564,18 @@ public class MainActivity extends Activity {
             backgroundMode = bg;
             pushBackgroundMode();
         }
-        boolean low = false;
-        if (prefLowQuality) {
-            boolean locked = ((android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE)).isKeyguardLocked();
-            low = !interactive || (!activityStarted && !locked);
+        boolean locked = prefLowQuality
+                && ((android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE)).isKeyguardLocked();
+        boolean want = QualityMode.wantLow(prefLowQuality, interactive, activityStarted, locked);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (qualityWant == null || qualityWant != want) {
+            qualityWant = want;
+            qualityWantSince = now;
         }
+        // özgün kaliteye dönüş kilit ekranında 10 sn bekler (kısa uyanmalar); bu
+        // yöntem servis tikinde saniyede bir çağrıldığı için süre kendiliğinden dolar
+        boolean low = qualityLow == null ? want
+                : QualityMode.nextLow(qualityLow, want, activityStarted && interactive, now - qualityWantSince);
         if (qualityLow != null && qualityLow == low) return;
         boolean first = qualityLow == null;
         qualityLow = low;
@@ -1441,6 +1712,22 @@ public class MainActivity extends Activity {
                 for (String v : u.getQueryParameters(k)) b.appendQueryParameter(k, v);
             }
             b.appendQueryParameter("t", (lastPosSec - 3) + "s");
+            return b.build().toString();
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    // adresteki başlangıç saniyesini (t=) atar: bitmiş video sonradan baştan oynatılabilsin
+    private static String withoutStart(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            if (u.getQueryParameter("t") == null) return url;
+            Uri.Builder b = u.buildUpon().clearQuery();
+            for (String k : u.getQueryParameterNames()) {
+                if ("t".equals(k)) continue;
+                for (String v : u.getQueryParameters(k)) b.appendQueryParameter(k, v);
+            }
             return b.build().toString();
         } catch (Exception e) {
             return url;

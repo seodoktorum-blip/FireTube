@@ -1,4 +1,4 @@
-Şu an: v1.19.2, kullanıcı denemesi | Son yapılan: GitHub açıklamaları (README, depo tanımı) güncellendi | Sıradaki: kullanıcı TV'de denesin; telefona 1.19.2 kurulmadı; Releases hâlâ v1.12
+Şu an: v1.19.4 telefonda kurulu | Son yapılan: oynatma listesinde sıralama (⋮ menüsüne 4 taşıma seçeneği), telefonda gerçek dokunuşla doğrulandı; commit yok | Sıradaki: commit/push kullanıcı isterse; B5 geçiş sessizliği (günlükte 11 geçiş: 2-17 sn, 3 Ara) değerlendirilecek
 
 # FireTube — plan
 
@@ -82,7 +82,47 @@ Bulgular (kutu yeniden başlamış, logcat yok; uyku.log): her kapanış ACILIS 
 - [x] README baştan düzenlendi: yeni özellikler (v1.14–v1.19.2), TV bölümü, üç katmanlı reklam anlatımı, mimari tablosu (Hosts, HtmlHead, YtPref, SponsorBlock), İngilizce bölüm eşitlendi. Depo tanımı TV'yi de içeriyor
 - [x] Düzeltilen iddialar: WebView güncellemesinin hız etkisi ölçülmedi (kesin ifade kaldırıldı); medya tuşları kutuda denenmedi (README + CHANGELOG'da yazıyor)
 - [ ] TV'de medya tuşları denensin (MediaSession yalnız oynat/duraklat karşılıyor; ileri/geri etkinliğe önce gelirse çalışır)
-- [ ] GitHub Releases: son sürüm hâlâ v1.12 (APK ekli); v1.13 sonrası etiket yok. Kullanıcı isterse v1.19.2 yayınlanır
+- [x] GitHub Release v1.19.2 yayınlandı (6 Kas, Latest, app-release.apk, etiket bffac49; imza v1.12 ile aynı, indirilen APK sha256 yerelle aynı). Not v1.13–v1.19.2'yi kapsar, TR+EN, test durumu yazılı. v1.13–v1.19.1 için ayrı etiket yok
+
+# v1.19.3 adayları — 26 Kas telefon günlük kontrolü (30 Eki 00:41 → 26 Kas 17:16, 5117 satır; telefon v1.19, WebView 157, Android 16)
+Sağlam: çökme/ANR yok; ~38 saat çalma, reklam sızıntısı 0; 38 açılışın 30'unda sayfa 1-6 sn'de hazır (kalan 8: 5'i 20 Kas olayı, 2'si ağ hatasından sonra 15-20 sn, 1'ini kullanıcı 1 sn'de kapattı); 11 MIUI renderer öldürmesinin hepsi 2-4 sn'de kurtarıldı (10'u aynı konumdan sesli devam, 1'i video bittikten sonra); takılma bekçisi 3 kez devreye girdi (hepsi ağ), toparladı.
+- [ ] 1. HATA (doğrulandı): uykuReload mandalsız — takılma bekçisi yenileme gelene kadar her turda çağırıyor, tek olay 10 dk/3 freninin 3 hakkını da tüketiyor (30 Eki 01:43:26-27 üç aynı satır; gerçek işlevlerle benzetim 3/3). Sonraki 10 dk'da hiçbir otomatik yenileme yapılamaz
+- [ ] 2. Ölü oynatıcı bekçisi yok: /watch'ta video hiç yüklenmemiş (DURAKLADI t=0/0 rs=0, kullanıcı duraklatması değil) kalınca handleStall/autoStart (rs>=2 ister) ve handleBufferStall (duraklıyı atlar) devreye girmiyor. 11 Kas 03:03-03:07 (kullanıcı dönene kadar), 14 Kas 01:31-01:33 (kullanıcı uygulamayı kapattı); ikisi de ağ sorunlu anlar
+- [ ] 3. Açılışta belge gelmezse boş koyu ekran, mesaj yok, günlükte iz yok: 20 Kas 04:18-04:21 beş açılış (GitHub kuralları her seferinde 1 sn'de geldi, YouTube belgesi gelmedi; UYARI/AG satırı yok). Telefonun Wi-Fi kaydı: 04:18:30 Wi-Fi kapatıldı, 04:20:13-18 uçak kipi, 04:20:50 Wi-Fi açıldı, doğrulama 04:22 → 04:26 gecikti; 04:35 normal → ağ kaynaklı görünüyor (kesin değil). Yapılacak: belge indirmeye toplam süre sınırı + WebView'e bırakma, "bağlantı bekleniyor" bildirimi, belge isteğinin süresi/sonucu günlüğe, boş belgeye (about:blank) inject yapılmaması (3 'HATA kalite: localStorage' satırı buradan; olası tetikleyici: bekleyen ilk gezinmede aşağı çek-yenile)
+- [ ] 4. Ön script yeniden denemesi SocketException'ı kapsamıyor (14 Kas 01:33:18 "Software caused connection abort, 1 deneme"; o sefer WebView'in kendi yüklemesi de başarısız olduğu için sayfa 4 sn sonra ön scriptli açıldı)
+- [ ] 5. İncelenecek (canlı deneme gerek; 26 Kas'ta telefon kullanımdaydı): otomatik geçiş sessizliği. Normal ~8 sn (2-14; 26 geçiş); uygulamanın dokunuşsuz yenilemesinden (gece kurtarması) sonra 13-33 sn (19/19 geçiş; hep "kalite → +10 sn kalite → +1 sn ses açıldı"); 16 Kas akşamı 8 geçişte YouTube başlatmadı, autoStart başlattı (31 sn'ye kadar). Süreler nabız konumlarından tahmin (±2 sn)
+- [ ] 6. Küçük: video bittikten sonra renderer ölürse kurtarma son ~4 sn'yi sesli yeniden çalıyor (24 Kas 05:42) → bitmişse duraklatılmış açılsın
+- [ ] 7. Küçük: SIYAH-TEST yanlış alarmları (koyu temada yüklenen sayfa 24 Kas 18:35; 2 sn içinde arka plana geçince PixelCopy istisnası 23 Kas); "kalite: 144p" oynatıcı boşken 10 sn'de bir yazılıyor; ekran kısa açılınca kalite gidip geliyor (122 dönüşün 89'u 10 sn içinde geri alındı; etkisi ölçülmedi)
+Ham günlük + çözümleme betikleri: Y:\tmp\firetube-log-1126, Y:\tmp\firetube-scripts-1126
+
+# v1.19.3 — plan (26 Kas 2026; "B" = yukarıdaki bulgu numarası). Her mantık değişikliği önce başarısız testle
+Faz 1 — sayfa tarafı (inject.js; testler: app/src/test/js, tam betiği sahte sayfada çalıştıran harness)
+- [x] 1.1 uykuReload mandalı: tek olay = tek hak/tek satır/tek yönlendirme; "sınır doldu" satırı dakikada bir; ağ yokken tek dinleyici; yönlendirme gerçekleşmezse mandal 3 dk'da kalkar (B1). Test: inject-reload.test.js (eski kodla 9 satır / 3 hak)
+- [x] 1.2 Ölü oynatıcı bekçisi (handleDeadPlayer): /watch'ta video yüklenmemiş + kullanıcı duraklatması yok → 8 ve 20 sn'de oynat komutu, 60 sn'de yenileme (video başına en çok 2; son dokunuş < 30 sn ise bekle) (B2). Test: inject-dead.test.js
+- [x] 1.3 Yenilemede süre bilinmiyorsa son içerik konumundan devam; başka videonun konumu taşınmaz (B2)
+- [x] 1.4 Boş belgede (about:blank / hata sayfası) betik kurulmaz, tek satır yazar (B3). Test: inject-misc.test.js
+- [x] 1.5 "kalite: 144p" satırı video başına bir kez (B7)
+- [x] 1.6 (ek) Teşhis satırı: otomatik geçişte sıradaki videonun kaç sn sonra başladığı ("geçiş: … sn") — B5 için gerçek veri
+Yeni test altyapısı: app/src/test/js/harness.js — inject.js'in tamamını sahte sayfada (vm) çalıştırır; saat/video/oynatıcı/olaylar testten yönetilir
+Faz 2 — Android tarafı (saf mantık JUnit ile; WebView yapıştırması cihazda doğrulanır)
+- [x] 2.1 Belge indirme: FetchPolicy (yeniden denenecek hata sınıfları; zaman aşımı/sertifika hariç) + Bounded (toplam 12 sn, süre dolunca bağlantı kapatılır → WebView'e bırakılır); DNS/bağlantı/yanıt aşaması + süre + HTTP kodu günlüğe (B3, B4). JUnit: FetchPolicyTest 7, BoundedTest 4
+- [x] 2.2 Belge gecikince: 3 sn yenileme halkası, 6 sn rozet "⏳ bağlanıyor…" + Toast + günlük, 45 sn'de yeniden deneme (en çok 12); onReceivedHttpError 5xx/429 → yeniden dene; belge gelince docArrived (ön script + inject) / doUpdateVisitedHistory kaldırır (B3)
+- [x] 2.3 Bitmiş videoda kurtarma (Recovery.openPaused ≥40 sn): sayfa t= olmadan, duraklatılmış ("video bitti") açılır (B6). JUnit: RecoveryTest 3
+- [x] 2.4 Kalite (QualityMode): kilit ekranında özgüne dönüş 10 sn bekler; uygulama önde ise hemen (B7). JUnit: QualityModeTest 9
+- [x] 2.5 SIYAH-TEST: siyahsa 6 sn sonra ikinci ölçüm, yalnız ikisi de siyahsa yazılır; yüzey yok istisnası sessiz (B7)
+- [x] 2.6 (kullanıcı, 26 Kas) Oynatma listesinde yukarı kaydırma sayfayı yeniliyordu (SwipeRefresh yalnız belge kaydırmasına bakıyor). inject touchstart'ta parmağın altındaki iç kayan alanın durumunu bildirir (touchScroll 0/1/2); 2 ise yenileme hareketi bırakılır. Test: inject-scroll.test.js. Kullanıcı denemesi bekleniyor
+Faz 3 — sürüm
+- [x] 3.1 Testler: JUnit 54, JS 6 dosya geçti; derleme; 1.19.3 (versionCode 24), imza v1.12 ile aynı; CHANGELOG/README
+- [x] 3.2 Emülatörde (firetube_test AVD, Y:\android\avd; WebView 133): normal açılışta bildirim yok, gsm hızında 6 sn'de "bekleniyor" + IPv6 bağlantı zaman aşımı günlüğe yazıldı. Telefonda: açılış normal, ön script aktif, video dışı gizleme gerçek gönderiyle çalıştı; yanıtsız belge (m.youtube.com:81): 6 sn rozet+halka, 12 sn UYARI (aşama: bağlantı), 45 sn'de yeniden deneme ×2, normale dönünce "0.3 sn sonra geldi" + "yeniden yüklendi"
+- Denenmedi (cihazda üretilemedi): ölü oynatıcı bekçisi ve bitmiş videoda kurtarma (yalnız birim/JS testleri)
+Faz 4 — geçiş sessizliği (B5): 1.19.3 "geçiş: … sn" satırı yazıyor → bir gecelik günlükten sonra karar
+
+# v1.19.4 — oynatma listesinde sıralama (3 Ara 2026; kullanıcı: "videoların yerini değiştiremiyorum, ekleyemiyorum, silemiyorum")
+- [x] Telefonda incelendi: liste sayfasında satırın ⋮ menüsünden ekleme ("Oynatma listesine kaydet") ve silme ("… listesinden kaldır") ÇALIŞIYOR (gerçek dokunuşla denendi, geri alındı; edit_playlist 200). İzleme sayfasındaki liste panelinde mweb hiç öğe menüsü sunmuyor. Sıralama mweb'de yok (ytInitialData'da taşıma eylemi yok)
+- [x] inject: plMenu (⋮ menüsüne YouTube'un kendi öğesinden kopyalanan 4 seçenek, simgesiz; menü yüksekliği büyütülür), plFetchRows (browse VL<liste>, devam sayfaları), plPlan (ACTION_MOVE_VIDEO_BEFORE/AFTER), ytApi (SAPISIDHASH/1P/3P + _u + X-Goog-PageId: sayfanın kendi istek biçimi; yalnız 403 veren sade biçim yetmedi), başarıda yenile + kaydırma konumu; Bridge.toast. Test: inject-playlist.test.js
+- [x] 1.19.4 (versionCode 25) telefonda: "now" listesinde geçici videoyla "En alta taşı" gerçek dokunuşla çalıştı; listeler eski hâline getirildi ("gece"ye dokunulmadı)
+- Denenmedi: 100'den uzun liste (devam sayfaları), TV kumandasıyla menü, sıralama "Manuel" dışındayken
+- 1.19.3 haftası günlüğü (26 Kas → 3 Ara, 2068 satır): UYARI/HATA/AG 0; 8 renderer öldürmesi hepsi kaldığı yerden; "video yüklenmedi — oynat komutu" 6 kez (hepsi kurtarmadan sonraki geçişlerde, yenilemeye gerek kalmadı); geçiş süreleri 2,2,3,6,9,9,10,10,10,16,17 sn (2'si sessiz)
 
 ## Açık işler
 - [ ] `./gradlew` ilk çalıştırmada Gradle 9.8.0 dağıtımını indirir (yerelde denenmedi)
@@ -90,8 +130,8 @@ Bulgular (kutu yeniden başlamış, logcat yok; uyku.log): her kapanış ACILIS 
 - Kalan öneri (docs/oneriler.md): A8 — günlükte 'ön script eklenemedi' görülürse. (A4 duraklatma kilidiyle büyük ölçüde çözüldü; A9/A10/A11/B4/B7 yapıldı)
 - Günlük kontrolü 15 Eki (13 Eki 09:37 → 15 Eki 10:08, 803 satır): HATA/UYARI/SIYAH-TEST 0, reklam sızıntısı 0, AG 0. 1 renderer ölümü (15 Eki 02:38, video bittikten 10 sn sonra) → kurtarma doğru. Kapanmalar: çoğu SwipeUpClean (kullanıcı), 1 DUSUK_BELLEK (arka planda), WebView 153→155 güncellemesi. Gece autoplay'de YouTube her yeni videoyu sessiz+duraklatılmış başlatıyor; checkAutoMuted + autoStart her seferinde düzeltti (00:44–01:25 kesintisiz). Kulaklık çıkınca duraklatma çalıştı (01:25).
 - Günlük kontrolü 26 Eki (15 Eki 10:08 → 26 Eki 12:05, 2252 satır, telefona kablosuz adb 192.168.8.2): HATA/SIYAH 0; telefon (21 Eki) ve kulaklık duraklatması doğru. Bulunan sorunlar (v1.18 adayları):
-  - [ ] Takılma bekçisi kendi dürtmesini ilerleme sanıyor: `currentTime = pos + 0.25` > 0,2 eşiği → sayaç sıfırlanıyor, 150 sn yenilemesine hiç varılmıyor. 24 Eki 04:04–05:02 58 dk sessizlik (reklamdan sonra sıradaki video rs=0, süre 0). Düzeltme: dürtmeden sonra lastPos = yeni konum
-  - [ ] A8 tetiklendi: 24 Eki 03:02 kurtarmada DNS çözülemedi (UnknownHost, 12 sn) → ön scriptsiz sayfa → 04:02 reklam → yukarıdaki takılma. WebView 2 sn sonra sayfayı açabildi → önce basit çözüm: bağlantı hatasında birkaç sn arayla 2-3 yeniden deneme
-  - [ ] MIUI `ScreenOffCPUCheckKill` (ekran kapalı 10 dk'da ~%7 CPU, sınır %2) her gece ~40-50 dk sonra renderer'ı öldürüyor (9 gecenin 8'i; 15 Eki 02:38 da buymuş). Uygulama pil muafiyetinde (deviceidle user whitelist, RUN_ANY_IN_BACKGROUND allow) ama bu denetim muafiyete bakmıyor. Kurtarma her seferinde 2-6 sn'de sesli devam etti. Ekran kapalıyken renderer CPU'su ölçülüp saniyelik kontroller seyreltilebilir
-  - [ ] Küçük: duraklatılmış/biten sayfa arka planda CPU yakıyor → 23 Eki 2 kez EXCESSIVE CPU ile kapatıldı (5 dk'da %12). Servis durunca ve arka plandaysa WebView dondurulabilir
+  - [x] (v1.18 madde 1) Takılma bekçisi kendi dürtmesini ilerleme sanıyor: `currentTime = pos + 0.25` > 0,2 eşiği → sayaç sıfırlanıyor, 150 sn yenilemesine hiç varılmıyor. 24 Eki 04:04–05:02 58 dk sessizlik (reklamdan sonra sıradaki video rs=0, süre 0). Düzeltme: dürtmeden sonra lastPos = yeni konum
+  - [x] (v1.18 madde 2) A8 tetiklendi: 24 Eki 03:02 kurtarmada DNS çözülemedi (UnknownHost, 12 sn) → ön scriptsiz sayfa → 04:02 reklam → yukarıdaki takılma. WebView 2 sn sonra sayfayı açabildi → önce basit çözüm: bağlantı hatasında birkaç sn arayla 2-3 yeniden deneme
+  - [x] (v1.18 madde 3: ölçüldü, önlenemiyor, kabul edildi) MIUI `ScreenOffCPUCheckKill` (ekran kapalı 10 dk'da ~%7 CPU, sınır %2) her gece ~40-50 dk sonra renderer'ı öldürüyor (9 gecenin 8'i; 15 Eki 02:38 da buymuş). Uygulama pil muafiyetinde (deviceidle user whitelist, RUN_ANY_IN_BACKGROUND allow) ama bu denetim muafiyete bakmıyor. Kurtarma her seferinde 2-6 sn'de sesli devam etti. Ekran kapalıyken renderer CPU'su ölçülüp saniyelik kontroller seyreltilebilir
+  - [x] (v1.18 madde 4) Küçük: duraklatılmış/biten sayfa arka planda CPU yakıyor → 23 Eki 2 kez EXCESSIVE CPU ile kapatıldı (5 dk'da %12). Servis durunca ve arka plandaysa WebView dondurulabilir
   - Not: ana sayfada önizlemeler duraklayınca "kullanıcı duraklattı" günlük gürültüsü (145 satır), zararsız

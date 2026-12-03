@@ -71,6 +71,19 @@ public class PlaybackService extends Service {
        true. Sayfa yeniden yüklenirse (kurtarma, yenileme) yeni sayfa bu
        bilgiyle duraklatılmış açılır (MainActivity ön script'e gömer). */
     private static volatile boolean holdPaused = false;
+    private static volatile String holdNote = null; // nedeni (kurtarma: "video bitti")
+
+    /* Video "bitti" durumuna ne zaman girdi (elapsedRealtime; 0 = bitmedi).
+       Kurtarmada bitmiş duran video yeniden çalmasın diye (Recovery.openPaused). */
+    private static volatile long endedSince = 0;
+
+    static long endedSince() {
+        return endedSince;
+    }
+
+    static void clearEnded() {
+        endedSince = 0;
+    }
 
     // telefon görüşmesi: ses modu izlenir (izin gerekmez)
     private AudioManager am;
@@ -277,6 +290,12 @@ public class PlaybackService extends Service {
 
     static void setHold(boolean on) {
         holdPaused = on;
+        holdNote = null;
+    }
+
+    static void setHold(boolean on, String note) {
+        holdPaused = on;
+        holdNote = on ? note : null;
     }
 
     static boolean isHoldPaused() {
@@ -287,7 +306,9 @@ public class PlaybackService extends Service {
        bitince yeni sayfada da sürdürülebilsin. */
     static String holdOwner() {
         PlaybackService s = inst;
-        return s != null && s.pausedForCall ? "telefon" : "önceki duraklatma";
+        if (s != null && s.pausedForCall) return "telefon";
+        String note = holdNote;
+        return note != null ? note : "önceki duraklatma";
     }
 
     private void setupSession() {
@@ -538,6 +559,8 @@ public class PlaybackService extends Service {
         if (v == null) return;
         String s = v.replace("\"", "");
         if (heartbeat) AppLog.write(this, "NABIZ: " + s);
+        if (!s.startsWith("BITTI")) endedSince = 0;
+        else if (endedSince == 0) endedSince = android.os.SystemClock.elapsedRealtime();
         // Oynatma durumu yalnız olaylarla değil, 10 sn'de bir sorgu ile de eşitlenir
         // (kurtarmada "pause" olayı gelmeden sayfa yok edilebiliyor)
         if (s.startsWith("caliyor")) {
