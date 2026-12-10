@@ -43,7 +43,7 @@ function makeStore(seed) {
 function makePage(opts) {
   opts = opts || {};
   let now = opts.now || 1700000000000;
-  const logs = [], navs = [], timers = [];
+  const logs = [], navs = [], timers = [], intervals = [];
   const listeners = { document: {}, window: {} };
   const page = {
     video: opts.video === undefined ? null : opts.video,
@@ -70,8 +70,14 @@ function makePage(opts) {
       if (opts.elements && Object.prototype.hasOwnProperty.call(opts.elements, sel)) return opts.elements[sel];
       return null;
     },
-    querySelectorAll() { return []; },
+    // testin verdiği sahte öğe ağacı (opts.queryAll); yoksa yalnız sayfanın videosu
+    querySelectorAll(sel) {
+      const r = opts.queryAll ? opts.queryAll(sel) : null;
+      if (r) return r;
+      return sel === 'video' && page.video ? [page.video] : [];
+    },
     getElementById() { return null; },
+    contains() { return true; },
     createElement() { return { style: {}, appendChild() {} }; },
     addEventListener: add(listeners.document),
     removeEventListener: remove(listeners.document),
@@ -85,7 +91,7 @@ function makePage(opts) {
     Date: { now: () => now },
     setTimeout(fn, ms) { timers.push({ at: now + (ms || 0), fn }); return timers.length; },
     clearTimeout() {},
-    setInterval() { return 0; },
+    setInterval(fn) { intervals.push(fn); return intervals.length; },
     addEventListener: add(listeners.window),
     removeEventListener: remove(listeners.window),
     FireTube: Object.assign({
@@ -124,6 +130,8 @@ function makePage(opts) {
         if (sandbox.__uykuTick) sandbox.__uykuTick();
       }
     },
+    // sayfanın kendi 300 ms'lik döngüsünün bir turu (uygulama öndeyken; saat ilerlemez)
+    frame() { intervals.slice().forEach((fn) => fn()); },
     fire(type, target, extra) { dispatch(listeners.document, type, target, extra); },
     fireWindow(type) { dispatch(listeners.window, type, sandbox); },
     said(re) { return logs.filter((l) => re.test(l.m)); },

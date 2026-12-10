@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     private volatile long lastPosSec = -1;
     private volatile long lastPosAt = 0;
     private volatile String lastPosUrl = null;
+    private volatile boolean lastPosPaused = false;
 
     // kilitlemeden uyuyakalınırsa: 25 dk dokunulmazsa ekranı açık tutmayı bırak
     private static final long SCREEN_HOLD_MS = 25 * 60 * 1000L;
@@ -91,9 +92,9 @@ public class MainActivity extends Activity {
     private long lastNoPreReloadAt = 0;
     private boolean tvFullscreen = false;
 
-    // internet kesintisi: ana sayfa yüklenemezse geri çekilmeli yeniden deneme
-    private static final int[] NET_RETRY_S = {30, 60, 120, 300};
+    // internet kesintisi: ana sayfa yüklenemezse geri çekilmeli yeniden deneme (Recovery)
     private boolean mainFrameError = false;
+    private boolean netValidated = false; // varsayılan ağ internete çıkıyor mu (VALIDATED)
     private int netRetries = 0;
     private String failedUrl = null;
     private android.net.ConnectivityManager.NetworkCallback netCallback;
@@ -101,11 +102,10 @@ public class MainActivity extends Activity {
 
     /* Ana belge bekleniyor (istek başladı, belge henüz gelmedi). Gecikince boş
        koyu ekran yerine yenileme halkası + "bağlantı bekleniyor" gösterilir,
-       çok gecikince yükleme baştan denenir (20 Kas 04:18: beş açılışta belge
-       gelmedi, ekranda ve günlükte hiçbir iz yoktu). */
+       çok gecikince yükleme baştan denenir (Recovery.slowLoadRetryMs; 20 Kas 04:18:
+       beş açılışta belge gelmedi, ekranda ve günlükte hiçbir iz yoktu). */
     private static final long SLOW_SPINNER_MS = 3_000;
     private static final long SLOW_NOTICE_MS = 6_000;
-    private static final long SLOW_RETRY_MS = 45_000;
     private volatile long docPendingSince = 0; // elapsedRealtime; 0 = bekleyen yok
     private volatile String docPendingUrl = null;
     private boolean slowSpinner = false;
@@ -540,11 +540,8 @@ public class MainActivity extends Activity {
                 if (loc == null || !allowRedirectRewrite()) return null;
                 String target = new java.net.URL(url, loc).toString();
                 if (target.equals(urlStr)) return null;
-                // WebResourceResponse 3xx döndüremez: tarayıcıyı hedefe gönderen
-                // küçük bir belge döner; hedef youtube.com ise o da yakalanıp ön
-                // script'i alır. quote() "/" kaçışlar → </script> oluşamaz.
-                return htmlResponse("<!doctype html><script>location.replace("
-                        + org.json.JSONObject.quote(target) + ")</script>");
+                // WebResourceResponse 3xx döndüremez: hedefe gönderen ara belge
+                return htmlResponse(RedirectStub.html(target));
             }
             if (code != 200) {
                 appLog("BELGE: HTTP " + code + " — WebView'in kendi yüklemesine bırakıldı");
@@ -701,7 +698,7 @@ public class MainActivity extends Activity {
                 super.onReceivedHttpError(view, request, errorResponse);
                 if (!request.isForMainFrame()) return;
                 int code = errorResponse.getStatusCode();
-                boolean retry = FetchPolicy.retryHttp(code);
+                boolean retry = FetchPolicy.retryPage(code, request.getUrl().getHost());
                 appLog("AG: sayfa HTTP " + code + " ile döndü" + (retry ? " — yeniden denenecek" : ""));
                 if (!retry) return;
                 mainFrameError = true;
@@ -712,7 +709,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null && url.startsWith("http")) lastUrl = url;
+                if (PageUrl.settled(url, view.getUrl())) lastUrl = url;
                 positionChip(url);
                 if (mainFrameError) { // hata sayfası: enjekte etme, yeniden deneme bekliyor
                     if (swipe != null) swipe.setRefreshing(false);
@@ -731,6 +728,8 @@ public class MainActivity extends Activity {
                     if (netRetries > 0) appLog("AG: sayfa yeniden yüklendi");
                     netRetries = 0;
                     bridgeHandler.removeCallbacks(netRetry);
+                    // kurtarma bitti: sonraki kesinti kendi ertelemesini baştan alır
+                    recoveryKeep.settled();
                 }
                 if (injectSrc != null) view.evaluateJavascript(tvFlagsScript() + injectSrc, null);
                 ensureDarkTheme(); // sonraki yüklemeler için (çıkış/girişte çerez yenilenebilir)
@@ -879,7 +878,9 @@ public class MainActivity extends Activity {
             return;
         }
         long ms = android.os.SystemClock.elapsedRealtime() - since;
-        if (ms >= SLOW_RETRY_MS) {
+        // 45 sn; hızlı denemeler bitince daha seyrek
+        long retryAfter = Recovery.slowLoadRetryMs(netRetries);
+        if (ms >= retryAfter) {
             retrySlowLoad(ms);
             return;
         }
@@ -895,20 +896,19 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "YouTube yanıt vermiyor — bağlantı bekleniyor…", Toast.LENGTH_LONG).show();
             }
         }
-        bridgeHandler.postDelayed(slowLoadCheck, ms < SLOW_NOTICE_MS ? Math.max(SLOW_NOTICE_MS - ms, 250) : 3000);
+        bridgeHandler.postDelayed(slowLoadCheck, ms < SLOW_NOTICE_MS ? Math.max(SLOW_NOTICE_MS - ms, 250)
+                : (netRetries >= Recovery.FAST_RETRIES ? 30_000 : 3000));
     }
 
     private void retrySlowLoad(long ms) {
-        if (netRetries >= 12) {
-            appLog("AG: yeniden deneme sınırı doldu (12)");
-            docSettled(false);
-            return;
-        }
+        if (netRetries == Recovery.FAST_RETRIES) appLog("AG: hızlı denemeler bitti ("
+                + Recovery.FAST_RETRIES + ") — bundan sonra daha seyrek denenecek");
         netRetries++;
         String u = docPendingUrl != null ? docPendingUrl : (lastUrl != null ? lastUrl : START_URL);
         appLog("AG: sayfa " + (ms / 1000) + " sn'dir gelmedi — yeniden deneniyor (" + netRetries + ")");
         // yeni yükleme bekleyeni iptal eder; isteği başlayınca süre yeniden işaretlenir
         docPendingSince = android.os.SystemClock.elapsedRealtime();
+        unfreezeForRetry();
         web.loadUrl(u);
         bridgeHandler.postDelayed(slowLoadCheck, 3000);
     }
@@ -918,6 +918,7 @@ public class MainActivity extends Activity {
     private final Runnable loadPending = () -> {
         if (web == null || isDestroyed() || pendingUrl == null) return;
         appLog("KURTARMA: bekletilen sayfa yükleniyor");
+        unfreezeForRetry();
         web.loadUrl(pendingUrl);
         pendingUrl = null;
     };
@@ -1048,8 +1049,10 @@ public class MainActivity extends Activity {
     private final Runnable delayedServiceStop = new Runnable() {
         @Override
         public void run() {
-            // telefon görüşmesi sürerken kapatma: bitince video sürdürülecek
-            if (PlaybackService.holdingForCall()) {
+            // telefon görüşmesi sürerken kapatma: bitince video sürdürülecek;
+            // kurtarma bekliyorken de (uyku kilidi gidince kalan denemeler derin
+            // uykuda durur, gelen sayfa donuk WebView'e düşerdi)
+            if (PlaybackService.holdingForCall() || keepForRecovery()) {
                 bridgeHandler.postDelayed(this, 60_000L);
                 return;
             }
@@ -1057,28 +1060,69 @@ public class MainActivity extends Activity {
             maybeFreezeWeb(); // servis çalışıyorduysa onDestroy'u dondurur
         }
     };
+
+    /* Bekleyen kurtarma (C9): hata sayfası yeniden denenecek, belge bekleniyor ya
+       da kurtarma frende bekleyen bir yükleme var. Duraklatma niyeti yoksa servis
+       durdurma ve dondurma ertelenir; gece ağ hiç gelmezse uyku kilidi sabaha
+       kadar tutulmasın diye en çok Recovery.KEEP_MAX_MS. */
+    private final Recovery.Keep recoveryKeep = new Recovery.Keep();
+
+    private boolean keepForRecovery() {
+        boolean pending = mainFrameError || docPendingSince != 0 || pendingUrl != null;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean keep = recoveryKeep.ask(pending, PlaybackService.isHoldPaused(), now);
+        if (recoveryKeep.started) {
+            appLog("KURTARMA: sayfa yüklemesi bekliyor — servis durdurma / dondurma erteleniyor");
+        } else if (recoveryKeep.expired) {
+            appLog("KURTARMA: " + ((now - recoveryKeep.sinceMs()) / 60_000) + " dk'dır bekliyor — servis bırakılıyor");
+        }
+        return keep;
+    }
+
+    // dondurulmuş sayfaya yeniden deneme yüklenmesin; sonra yeniden bakılır
+    private final Runnable freezeRecheck = this::maybeFreezeWeb;
+
+    private void unfreezeForRetry() {
+        if (!webFrozen) return;
+        unfreezeWeb("yeniden deneme");
+        bridgeHandler.removeCallbacks(freezeRecheck);
+        bridgeHandler.postDelayed(freezeRecheck, 5 * 60_000L);
+    }
     private final Runnable netRetry = this::retryAfterNetError;
+
+    // Sayfanın oynatma bildirimi (Bridge.onPlaying) — UI iş parçacığında
+    private void applyPlaying(boolean playing) {
+        if (isFinishing() || isDestroyed()) return;
+        videoPlaying = playing;
+        PlaybackService.onPlayState(playing);
+        if (playing) {
+            unfreezeWeb("video başladı");
+            bridgeHandler.removeCallbacks(delayedServiceStop);
+            if (!screenReleased) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            askNotifPermissionOnce();
+            askBatteryOnce();
+            PlaybackService.start(MainActivity.this);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            bridgeHandler.removeCallbacks(delayedServiceStop);
+            bridgeHandler.postDelayed(delayedServiceStop, 5 * 60 * 1000L);
+        }
+    }
+
+    /* Durum sorgusu "çalmıyor" diyor ama sayfa bildirmedi (öğe "pause" olayı
+       olmadan sıfırlandı): servis ve ekranı açık tutma sonsuza dek sürüyordu
+       (10 Ara: önizleme sıfırlandıktan sonra servis 42 dk "DURAKLADI t=0s/0s"
+       nabzıyla açık kaldı). PlaybackService.onStatus çağırır (UI iş parçacığı). */
+    void statusNotPlaying(String status) {
+        appLog("SERVIS: durum \"" + (status.length() > 40 ? status.substring(0, 40) + "…" : status)
+                + "\" — sayfa bildirmedi; çalmıyor sayıldı, 5 dk sonra durdurulacak");
+        applyPlaying(false);
+    }
 
     private class Bridge {
         @JavascriptInterface
         public void onPlaying(boolean playing) {
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                videoPlaying = playing;
-                PlaybackService.onPlayState(playing);
-                if (playing) {
-                    unfreezeWeb("video başladı");
-                    bridgeHandler.removeCallbacks(delayedServiceStop);
-                    if (!screenReleased) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    askNotifPermissionOnce();
-                    askBatteryOnce();
-                    PlaybackService.start(MainActivity.this);
-                } else {
-                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    bridgeHandler.removeCallbacks(delayedServiceStop);
-                    bridgeHandler.postDelayed(delayedServiceStop, 5 * 60 * 1000L);
-                }
-            });
+            runOnUiThread(() -> applyPlaying(playing));
         }
 
         /* Sayfadaki duraklatma niyeti (userPause) değişti: sayfa yeniden
@@ -1489,6 +1533,11 @@ public class MainActivity extends Activity {
     void maybeFreezeWeb() {
         if (webFrozen || web == null || isFinishing() || isDestroyed()) return;
         if (activityStarted || videoPlaying || PlaybackService.isRunning()) return;
+        if (keepForRecovery()) { // gelecek sayfa donuk WebView'e düşmesin
+            bridgeHandler.removeCallbacks(freezeRecheck);
+            bridgeHandler.postDelayed(freezeRecheck, 60_000L);
+            return;
+        }
         webFrozen = true;
         try { web.onPause(); } catch (Exception ignored) {}
         try { web.pauseTimers(); } catch (Exception ignored) {}
@@ -1760,29 +1809,19 @@ public class MainActivity extends Activity {
                 + org.json.JSONObject.quote(PlaybackService.holdOwner()) + ";";
     }
 
-    /* PlaybackService durum sorgusundan son konum (reklam/canlı hariç). */
-    void notePosition(long sec) {
+    /* PlaybackService durum sorgusundan son konum (reklam/canlı hariç).
+       paused: konum "DURAKLADI" durumundan (duraklatılmış videoda konum değişmez). */
+    void notePosition(long sec, boolean paused) {
         lastPosSec = sec;
         lastPosAt = System.currentTimeMillis();
         lastPosUrl = lastUrl;
+        lastPosPaused = paused;
     }
 
-    /* Kurtarmada kaldığı saniyeden devam: izleme geçmişi kapalıysa video baştan
-       başlıyordu (günlükte 43. dk → 4. dk). Yalnız aynı video ve taze konum. */
+    // Kurtarmada kaldığı saniyeden devam (kurallar: Resume)
     private String resumeUrl(String url) {
-        if (lastPosSec < 10 || System.currentTimeMillis() - lastPosAt > 3 * 60_000L) return url;
         try {
-            Uri u = Uri.parse(url);
-            if (!"/watch".equals(u.getPath()) || lastPosUrl == null) return url;
-            String vid = u.getQueryParameter("v");
-            if (vid == null || !vid.equals(Uri.parse(lastPosUrl).getQueryParameter("v"))) return url;
-            Uri.Builder b = u.buildUpon().clearQuery();
-            for (String k : u.getQueryParameterNames()) {
-                if ("t".equals(k)) continue;
-                for (String v : u.getQueryParameters(k)) b.appendQueryParameter(k, v);
-            }
-            b.appendQueryParameter("t", (lastPosSec - 3) + "s");
-            return b.build().toString();
+            return Resume.url(url, lastPosSec, lastPosAt, lastPosUrl, lastPosPaused, System.currentTimeMillis());
         } catch (Exception e) {
             return url;
         }
@@ -1791,14 +1830,7 @@ public class MainActivity extends Activity {
     // adresteki başlangıç saniyesini (t=) atar: bitmiş video sonradan baştan oynatılabilsin
     private static String withoutStart(String url) {
         try {
-            Uri u = Uri.parse(url);
-            if (u.getQueryParameter("t") == null) return url;
-            Uri.Builder b = u.buildUpon().clearQuery();
-            for (String k : u.getQueryParameterNames()) {
-                if ("t".equals(k)) continue;
-                for (String v : u.getQueryParameters(k)) b.appendQueryParameter(k, v);
-            }
-            return b.build().toString();
+            return Resume.withoutStart(url);
         } catch (Exception e) {
             return url;
         }
@@ -1846,11 +1878,9 @@ public class MainActivity extends Activity {
 
     private void scheduleNetRetry() {
         bridgeHandler.removeCallbacks(netRetry);
-        if (netRetries >= 12) {
-            appLog("AG: yeniden deneme sınırı doldu (12)");
-            return;
-        }
-        int sec = NET_RETRY_S[Math.min(netRetries, NET_RETRY_S.length - 1)];
+        int sec = Recovery.netRetryDelayS(netRetries);
+        if (netRetries == Recovery.FAST_RETRIES) appLog("AG: hızlı denemeler bitti (" + Recovery.FAST_RETRIES
+                + ") — bundan sonra " + (sec / 60) + " dk'da bir denenecek");
         netRetries++;
         bridgeHandler.postDelayed(netRetry, sec * 1000L);
     }
@@ -1859,6 +1889,7 @@ public class MainActivity extends Activity {
         if (web == null || isDestroyed() || !mainFrameError) return;
         String u = failedUrl != null ? failedUrl : (lastUrl != null ? lastUrl : START_URL);
         appLog("AG: yeniden deneniyor (" + netRetries + ")");
+        unfreezeForRetry();
         web.loadUrl(u);
     }
 
@@ -1894,9 +1925,26 @@ public class MainActivity extends Activity {
                     });
                 }
 
+                /* Wi-Fi bağlı kalıp internet geri gelince (modem yeniden başladı)
+                   onAvailable gelmiyor: ağın internete çıktığı (VALIDATED) an da denenir. */
+                @Override
+                public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities caps) {
+                    boolean v = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    runOnUiThread(() -> {
+                        boolean was = netValidated;
+                        netValidated = v;
+                        if (Recovery.retryOnNetwork(was, v, mainFrameError)) {
+                            appLog("AG: internet geri geldi — hemen deneniyor");
+                            bridgeHandler.removeCallbacks(netRetry);
+                            bridgeHandler.postDelayed(netRetry, 2000);
+                        }
+                    });
+                }
+
                 @Override
                 public void onLost(android.net.Network n) {
                     runOnUiThread(() -> {
+                        netValidated = false;
                         bridgeHandler.removeCallbacks(netLost);
                         bridgeHandler.postDelayed(netLost, 3000);
                     });

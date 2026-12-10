@@ -10,8 +10,8 @@ android {
         applicationId = "com.uykutube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.19.5"
+        versionCode = 27
+        versionName = "1.19.6"
     }
 
     buildTypes {

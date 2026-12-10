@@ -15,7 +15,7 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
   2. **Veri:** ön script, YouTube'un kodundan önce çalışıp oynatıcı verisinden reklam alanlarını siler; reklam oynatıcıya hiç ulaşmaz. Betik WebView'in belge-başlangıcı betiği olarak kayıtlıdır: her sayfada kendiliğinden, sayfanın kodundan önce çalışır. Reklam anahtarları uBlock topluluk listesinden ve `rules.json`'dan gelir, APK kurmadan güncellenir.
   3. **Oynatıcı:** yine de sızan reklam **anında** (medya olayları + oynatıcı gözlemcisi) yakalanır: **sesi kısılır, 16x hıza çekilir**, ileri sarılır, "Atla" düğmesine otomatik basılır. En kötü senaryoda bile reklam seni sesle uyandıramaz.
   - Reklamın *medya akışını* ağdan engellemek oynatıcıyı kilitlediği için bilinçli olarak **yapılmıyor** (denedik, simsiyah ekrandan ibaret kaldı 🙃).
-- **Akışta yalnız videolar:** topluluk gönderileri, anketler, anket/geri bildirim kutuları, oyunlar (Playables) ve tanıtım bantları akıştan gizlenir. Videolar ve Shorts kalır; bir kanalın kendi Gönderiler sekmesine dokunulmaz.
+- **Akışta yalnız videolar:** topluluk gönderileri, anketler, anket/geri bildirim kutuları, oyunlar (Playables) ve tanıtım bantları akıştan gizlenir. Videolar ve Shorts kalır; bir kanalın kendi Gönderiler sekmesine ve açılan gönderiye dokunulmaz, videoların bulunduğu bölüm gizlenmez.
 - **SponsorBlock:** videoya gömülü sponsor okumaları, tanıtımlar ve "abone ol" hatırlatmaları topluluk veritabanından (sponsor.ajay.app) bulunup atlanır. Gizlilik: sunucuya video kimliği değil yalnız özetinin ilk 4 karakteri gider. Menüden kapatılabilir.
 - **Koyu tema:** YouTube her cihazda koyu açılır (eski WebView'li TV kutularında da). YouTube ayarından açık temayı açıkça seçersen ona uyulur.
 
@@ -30,7 +30,7 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
   - **Telefon çalınca / görüşmede** video durur, görüşme bitince kaldığı yerden sürer (görüşme sırasında zamanlayıcı dolduysa ya da kulaklık çıktıysa sürmez). Not: telefon sessiz/titreşimdeyken zil sırasında Android ses modunu değiştirmediği için video ancak arama cevaplanınca durur.
   - **Kulaklık çıkınca / Bluetooth kopunca** video durur (ses hoparlöre geçmez).
 - **Bildirim ve kilit ekranı kontrolü:** oynat/duraklat, **+15 dk**, **Durdur**; video başlığı, kanal ve kalan süre görünür. Kulaklık tuşu da çalışır (MediaSession).
-- **Kesintisiz gece:** kurtarma/yenilemede video **kaldığı saniyeden** sürer; internet kesilirse hata sayfasında kalmaz, bağlantı gelince yeniden dener. Kilitlemeden uyursan 25 dk dokunulmadığında ekranı açık tutmayı bırakır (ses sürer).
+- **Kesintisiz gece:** kurtarma/yenilemede video **kaldığı saniyeden** sürer (duraklatılmış video saatler sonra da); internet kesilirse hata sayfasında kalmaz, bağlantı gelince yeniden dener (kesinti uzarsa 10 dk'da bir; Wi-Fi bağlı kalıp internet geri gelince hemen). Kilitlemeden uyursan 25 dk dokunulmadığında ekranı açık tutmayı bırakır (ses sürer).
 
 ### Kendi kendine iyileşme
 
@@ -39,8 +39,9 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 - Akış takılınca önce dürtülür, 2,5 dakikada düzelmezse sayfa yenilenir.
 - **Boş sayfa bekçisi:** YouTube sayfası 30 saniye içinde hiç çizilmezse (yalnız iskelet kalırsa) takıldığı adım günlüğe yazılır ve sayfa yenilenir.
 - **Eski WebView'lerde** (belge-başlangıcı betiğini desteklemeyenler; ör. test TV kutusu) ön script, sayfa ikinci kez indirilip içine gömülerek eklenir. Orada bağlantı kurulamaz ya da koparsa birkaç saniye arayla yeniden denenir, belge 12 saniyede gelmezse WebView'in kendi yüklemesine bırakılır ve ön scriptsiz açılan sayfa bir kez yeniden yüklenir.
-- **Bağlantı bekleniyor:** sayfa 6 saniyede gelmezse 🛡 rozetinde "bağlanıyor…" ve kısa bir uyarı görünür; 45 saniyede gelmezse yükleme baştan denenir. Sunucu hatasında (5xx) da yeniden denenir.
-- **Ölü oynatıcı bekçisi:** izleme sayfasında video hiç yüklenmeden kalırsa önce oynatıcıya "oynat" denir, 60 saniyede sayfa kaldığı saniyeden yenilenir (aynı video için en çok 2 kez).
+- **Bağlantı bekleniyor:** sayfa 6 saniyede gelmezse 🛡 rozetinde "bağlanıyor…" ve kısa bir uyarı görünür; 45 saniyede gelmezse yükleme baştan denenir. YouTube sayfası sunucu hatasıyla (5xx / 429) dönerse de yeniden denenir (başka sitelerde, ör. Google doğrulama sayfasında denenmez).
+- **Ölü oynatıcı bekçisi:** izleme sayfasında video hiç yüklenmeden kalırsa önce oynatıcıya "oynat" denir, 60 saniyede sayfa kaldığı saniyeden yenilenir (aynı video için en çok 2 kez). Oynatıcı videonun oynatılamadığını bildiriyorsa (üyelere özel, yaş / giriş duvarı, kaldırılmış, başlamamış ön gösterim) dokunulmaz.
+- Kurtarma beklerken (yükleme ya da ağ denemesi sürüyor) servis durdurulmaz ve sayfa dondurulmaz; en çok 1 saat.
 - Video bittikten sonra kurtarma gerekirse sayfa duraklatılmış açılır (bitmiş video gece yeniden çalmaz).
 - **Döngü freni:** otomatik yenilemeler 10 dakikada en fazla 3 kez — yanlış tetikleme bile gece boyu kesinti yaratamaz. Tek bir olay tek hak harcar.
 - Not: MIUI/HyperOS ekran kapalıyken çok işlemci kullanan video motorunu gece bir kez öldürebiliyor (pil muafiyeti bunu önlemiyor); uygulama birkaç saniyede kaldığı yerden sürdürür.
@@ -50,6 +51,7 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 - **Daha hızlı açılış:** sayfayı WebView kendi ağıyla açar; ön script için ayrıca indirme yapılmaz. Eski WebView'lerde sayfa HTML'i sıkıştırılmış iner ve tamamı inmeden WebView'e akar (TV kutusunda ilk görüntü 11,8 sn'den 6,4 sn'ye indi). Reklam listeleri açılışta düşük öncelikle işlenir.
 - **Ekran kapalıyken 144p:** ekran kapalıyken ya da uygulama arka plandayken video en düşük kaliteye iner (ölçümde ekran kapalıyken de saniyede ~30 kare çözülüyordu): daha az pil ve veri, zayıf ağda daha az takılma. Ekran açılınca senin kalite ayarın birebir geri gelir (uygulama öndeyse hemen, kilit ekranında 10 saniye sonra: bildirimle kısa süre yanan ekran kaliteyi oynatmaz). Menüden kapatılabilir.
 - **Arka planda dondurma:** video çalmıyorken uygulama arka plandaysa (servis kapandıktan sonra) sayfa dondurulur, işlemci ve pil harcamaz; uygulamaya dönünce kaldığı gibi açılır.
+- **Akış önizlemeleri oynatma sayılmaz:** ana sayfadaki sessiz önizleme servisi başlatmaz, ekranı açık tutmaz; ekran kapanınca ya da uygulama arka plana geçince duraklatılır.
 - Ekran kapalıyken ya da uygulama arka plandayken sayfadaki sık denetimler durur; denetimi saniyede bir Android tarafı yürütür.
 
 ### Diğer
@@ -93,7 +95,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 Testler:
 
 ```
-./gradlew :app:testDebugUnitTest   # kurallar, filtreler, SponsorBlock, alan adları, HTML, tema çerezi, belge indirme kuralları, açılış verisi (JUnit)
+./gradlew :app:testDebugUnitTest   # kurallar, filtreler, SponsorBlock, alan adları, HTML, tema çerezi, belge indirme kuralları, açılış verisi, kurtarma ve durum kararları (JUnit)
 node app/src/test/js/run-all.js    # ön script ve sayfa betiği: reklam temizliği, bekçiler, liste sıralama (Node)
 ```
 
@@ -119,7 +121,10 @@ node app/src/test/js/run-all.js    # ön script ve sayfa betiği: reklam temizli
 | `app/src/main/java/com/uykutube/app/YtPref.java` | YouTube `PREF` çerezinde koyu tema biti |
 | `app/src/main/java/com/uykutube/app/BootData.java` | Ön script'in her belgede köprüden okuduğu açılış verisi (TV bayrağı, reklam anahtarları, önceki duraklatma) |
 | `app/src/main/java/com/uykutube/app/FetchPolicy.java`, `Bounded.java` | Eski WebView yolunda belge indirme: hangi hatada yeniden denenir, toplam süre sınırı |
-| `app/src/main/java/com/uykutube/app/QualityMode.java`, `Recovery.java` | Ekran kapalı kalite kipi kararı; kurtarmada bitmiş videonun duraklatılmış açılması |
+| `app/src/main/java/com/uykutube/app/QualityMode.java`, `Recovery.java` | Ekran kapalı kalite kipi kararı; kurtarma kararları (bitmiş video duraklatılmış açılır, yeniden deneme aralıkları, kurtarma beklerken servisin tutulması) |
+| `app/src/main/java/com/uykutube/app/Resume.java`, `PageUrl.java` | Kurtarmada kaldığı saniye (adresin `t=` parametresi); kurtarma adresi olarak saklanacak sayfa |
+| `app/src/main/java/com/uykutube/app/StatusSync.java` | 10 sn'lik durum sorgusundan oynatma durumu ve duraklatma niyeti (eski yanıtlar yok sayılır) |
+| `app/src/main/java/com/uykutube/app/RedirectStub.java` | Eski WebView yolunda yönlendirme ara belgesi |
 | `app/src/main/java/com/uykutube/app/AppLog.java` | Kalıcı teşhis günlüğü (`files/uyku.log`) |
 | `app/src/main/assets/preinject.js` | YouTube kodundan ÖNCE çalışır: player verisinden reklam alanlarını derin temizler (`ytInitialPlayerResponse` tuzağı, fetch/JSON.parse sarmalayıcı); TV'de YouTube kısayollarını kapatan tuş kapısı |
 | `app/src/main/assets/inject.js` | Sayfa yüklenince: sızan reklamı yakalama (sessize al + 16x + ileri sar + atla), otomatik devam, akış takılması kurtarma, ölü oynatıcı bekçisi, görünürlük korusu, SponsorBlock atlama, video dışı öğeleri gizleme, açılış bekçisi, oynatma listesinde sıralama; TV gezinmesi, tam ekran ve alt yazı |
@@ -141,7 +146,7 @@ Bu uygulama kişisel kullanım için yazılmış, YouTube mobil sitesini görün
 
 **Ads and feed**
 - **Three-layer ad handling:** network-level blocking of ad/tracking infrastructure (ABP community lists plus `rules.json` patterns), a script registered as a WebView document-start script that strips ad fields from player data before YouTube's own code sees them (on WebViews without that feature the page HTML is rewritten instead), and a player-level watchdog that mutes and 16x fast-forwards any ad that still plays. Ad *media* URLs are deliberately never blocked — returning empty responses for them wedges the player (learned the hard way).
-- **Videos only in the feed:** community posts, polls, surveys, Playables games and promo banners are hidden. Videos and Shorts stay; a channel's own Posts tab is left alone.
+- **Videos only in the feed:** community posts, polls, surveys, Playables games and promo banners are hidden. Videos and Shorts stay; a channel's own Posts tab and an opened post are left alone, and a section that holds videos is never hidden.
 - **SponsorBlock:** sponsor reads, self-promotion and "subscribe" reminders are skipped using the community database. Only the first 4 characters of the video ID's hash are sent. Can be turned off in the menu.
 - **Dark theme** on every device, including old WebViews, unless you explicitly chose the light theme on YouTube.
 
@@ -154,13 +159,15 @@ Bu uygulama kişisel kullanım için yazılmış, YouTube mobil sitesini görün
 
 **Self-healing**
 - Renderer crashes, frozen pages, stalled streams, players that never load a video and pages that never draw are detected and recovered automatically, resuming from the same second and unmuted — with a rate limiter (3 reloads per 10 minutes) so recovery itself can never loop.
-- If a page takes more than 6 seconds to arrive, the 🛡 badge shows a "connecting" note; after 45 seconds the load is retried.
+- If a page takes more than 6 seconds to arrive, the 🛡 badge shows a "connecting" note; after 45 seconds the load is retried. After a network outage the page is retried with backoff, every 10 minutes once the outage runs long, and at once when Wi-Fi regains internet. While a recovery is pending (for up to an hour) the service keeps running and the page is not frozen.
+- Resuming from the same second also works for a video paused hours earlier. Players that report a video as unplayable (members-only, age or sign-in wall, removed, premiere not started) are left alone.
 - MIUI/HyperOS may kill the video engine once a night while the screen is off, regardless of battery exemptions; the app resumes within seconds.
 
 **Speed and battery**
 - Pages load through the WebView's own network stack with no extra download for the script. On old WebViews the page HTML is fetched compressed and streamed into the WebView, so first paint comes earlier (11.8 s → 6.4 s on the test TV box).
 - 144p while the screen is off or the app is in the background; your quality setting returns exactly when the screen comes back on (at once if the app is in front, after 10 seconds on the lock screen). Can be turned off in the menu.
 - A paused page in the background is frozen so it stops using CPU.
+- Muted feed previews don't count as playback (no service, screen isn't kept on) and are paused when the screen turns off or the app goes to the background.
 
 **Android TV box (remote)**
 - TV mode switches on automatically. Tested on one box only: X96Q (Android 10, 4 cores, 2 GB, WebView 80).

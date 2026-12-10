@@ -40,4 +40,13 @@ final class FetchPolicy {
     static boolean retryHttp(int status) {
         return status >= 500 || status == 429;
     }
+
+    /** Yalnız YouTube sayfaları: Google'ın "olağan dışı trafik" doğrulaması
+        (google.com/sorry, 429) uygulama içinde açılır; yeniden denense doğrulamanın
+        ortasında sayfa yenilenirdi. host: ana belgenin alan adı. */
+    static boolean retryPage(int status, String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return retryHttp(status) && (h.equals("youtube.com") || h.endsWith(".youtube.com"));
+    }
 }

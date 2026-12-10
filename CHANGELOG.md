@@ -1,5 +1,62 @@
 # Sürüm Geçmişi
 
+## v1.19.6 — 10 Aralık 2026
+v1.19.5 kodunun ayrıntılı incelemesinden ve telefon günlüklerinden (30 Eki – 10 Ara)
+çıkan düzeltmeler:
+- **Akış önizlemesi oynatma sayılmıyor:** ana sayfa gibi akış sayfalarında
+  kendiliğinden oynayan sessiz önizleme "video çalıyor" diye bildiriliyordu: servis ve bildirim
+  başlıyor, ekran açık tutuluyor, uygulama arka plana atılınca önizleme oynamayı
+  sürdürüyordu (günlükte 13, 76 ve 84 dakikalık örnekler). Artık yalnız izleme ve
+  Shorts oynatıcısı ile sesli çalan video (mini oynatıcı) oynatma sayılır; ekran
+  kapanınca ya da uygulama arka plana geçince önizleme duraklatılır.
+- **Servis açık kalmıyor:** video öğesi "duraklatıldı" olayı göndermeden
+  sıfırlanırsa uygulama videoyu çalıyor sanmayı sürdürüyordu (10 Ara: servis 42
+  dakika açık kaldı). Artık 10 saniyelik durum sorgusu "çalmıyor" deyince de
+  ekranı açık tutma bırakılır ve servis 5 dakika sonra durur.
+- **Zamanlayıcı duraklatması korunuyor:** zamanlayıcı bir durum sorgusuyla aynı
+  saniyede dolarsa (10'da 1) arkadan gelen eski "çalıyor" yanıtı duraklatmayı
+  siliyordu; sonraki yenilemede ya da kurtarmada video sesli başlayabilirdi.
+  Duraklatmadan ya da devam ettirmeden önce çıkmış yanıtlar artık yok sayılır;
+  sayfada duran ama uygulamada kaybolan duraklatma yeniden kurulur. Aynı yarış
+  kulaklık, telefon, bildirim ve kullanıcı duraklatmasında da (milisaniyelik
+  pencerede) kapandı.
+- **Duraklatılmış açılan sayfa:** sayfa betiği kurulurken YouTube'un kendi
+  oynatması başlamışsa bu "kullanıcı oynattı" sayılıp duraklatma kalkıyordu.
+  Dokunuş yoksa artık duraklatma korunur, başlayan oynatma durdurulur.
+- **Kaldığı yerden devam:** duraklatılmış videoda konum 3 dakika sonra atılıyordu
+  (konum değişmediği hâlde); kurtarma bu durumda önceki kurtarmanın adrese
+  bıraktığı eski başlangıcı kullanıyordu (92. dakikada duraklatılan video 30.
+  dakikadan açılabiliyordu). Duraklatılmış videoda konum artık eskimez;
+  kullanılabilir konum yoksa adresteki eski başlangıç atılır.
+- **Kurtarma adresi:** gerçekleşmeyen bir gezinme (ör. tarayıcıda açılan dış
+  bağlantı) kurtarma adresi olabilirdi; gece kurtarmasında video yerine o
+  sayfa açılırdı. Artık yalnız gerçekten açılan sayfa saklanır.
+- **Kurtarma erken bırakılmıyor:** kurtarmadan 5 dakika sonra video başlamadıysa
+  servis duruyor ve sayfa donduruluyordu; bekleyen bir yükleme ya da ağ denemesi
+  olsa da (kalan denemeler derin uykuda duruyordu). Artık bekleyen kurtarma
+  varken (duraklatma yoksa) servis her kesintide en çok 1 saat tutulur, sayfa dondurulmaz;
+  yeniden deneme dondurulmuş sayfayı çözer. 12 hızlı denemeden (~49 dk) sonra
+  vazgeçmek yerine 10 dakikada bir denenir; Wi-Fi bağlı kalıp internet geri
+  gelince hemen denenir.
+- **Sunucu hatası yalnız YouTube'da yeniden denenir:** 5xx / 429 ile dönen başka
+  bir sayfa (ör. Google'ın "olağan dışı trafik" doğrulaması) doğrulamanın
+  ortasında yeniden yüklenecekti.
+- **Ölü oynatıcı bekçisi:** oynatıcı videonun oynatılamadığını bildiriyorsa
+  (üyelere özel, giriş / yaş duvarı, kaldırılmış, başlamamış ön gösterim)
+  "oynat" komutu ve yenileme yapılmaz. Ağ beklenirken yinelenen yenileme isteği
+  artık yenileme hakkı harcamaz.
+- **Akışta gizleme:** bir kanal gönderisinin kendi sayfası (`/post/…`)
+  gizleniyor, yalnız yorumlar kalıyordu. Gizlenecek öğe videolarla aynı
+  bölümdeyse artık yalnız öğenin kendisi gizlenir; videolar bölüme sonradan
+  gelirse önceden gizlenen bölüm geri açılır.
+- **Eski WebView (TV kutusu):** yönlendirme için sunulan ara belge "ön scriptsiz
+  sayfa" sanılabiliyor, 1,5 saniye sonra o an açık olan sayfa (ör. Google
+  girişinin bir adımı) yeniden yükleniyordu (v1.19.5'in yan etkisi).
+- **TV:** yön ve Tamam tuşları kullanıcı etkinliği sayılır: bir duraklatmadan
+  sonra kumandayla seçilen video geri duraklatılıyor, ikinci Tamam gerekiyordu.
+- Testler: kararlar ayrı sınıflara alınıp JUnit ile sınandı (94 test); sayfa
+  betiği için 4 yeni test dosyası (toplam 13).
+
 ## v1.19.5 — 10 Aralık 2026
 - **Shorts izlerken sayfa kendiliğinden yenileniyordu:** boş sayfa bekçisi
   (v1.19.2) sayfayı yalnız `ytm-app` içindeki yazıya bakarak "çizilmemiş"

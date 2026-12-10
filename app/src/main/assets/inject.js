@@ -154,16 +154,23 @@
     var javaHold = true;
     try { if (window.FireTube && window.FireTube.isHold) javaHold = window.FireTube.isHold(); } catch (e) {}
     var v0 = q('video');
+    var playing0 = !!(v0 && !v0.paused && !v0.ended);
+    // Dokunuş yokken "oynuyor" görünen video YouTube'un kendi play() çağrısıdır:
+    // olayı henüz dağıtılmadığı için ön scriptin engeli görmedi (niyet silinip
+    // video sesli başlıyordu). Kullanıcı yalnız dokunarak ya da medya düğmesiyle oynatır.
+    var userPlayed = playing0 && (!early || Date.now() - (window.__uykuUserPlayAt || 0) < 5000);
     if (!javaHold) {
       say('önceki duraklatma bu arada kaldırılmış — kilit yok');
-    } else if (v0 && !v0.paused && !v0.ended) {
+    } else if (userPlayed) {
       // kullanıcı inject gelmeden videoyu oynattı: niyet kalktı
       try { if (window.FireTube) window.FireTube.onHold(false); } catch (e) {}
     } else {
       userPause = true;
       holdPause = early;
       pauseOwner = window.__uykuHoldOwner || 'önceki sayfa';
-      say('önceki duraklatma korunuyor (' + pauseOwner + (early ? '' : ', dokunuldu — kilit yok') + ')');
+      if (playing0) { try { v0.pause(); } catch (e) {} }
+      say('önceki duraklatma korunuyor (' + pauseOwner + (early ? '' : ', dokunuldu — kilit yok')
+          + (playing0 ? ', başlayan oynatma durduruldu' : '') + ')');
     }
   }
 
@@ -191,7 +198,7 @@
     if (!e.target || e.target.tagName !== 'VIDEO') return;
     // TV: akıştaki sessiz önizlemeler zayıf kutuda boşuna video çözer; yalnız
     // izleme ve Shorts sayfasında oynatılır
-    if (TV && e.target.muted && !/^\/(watch|shorts)/.test(location.pathname)) {
+    if (TV && isPreview(e.target)) {
       try { e.target.pause(); } catch (x) {}
       e.stopImmediatePropagation();
       return;
@@ -206,9 +213,17 @@
     }
   }, true);
 
+  /* Akış önizlemesi: izleme / Shorts sayfası dışında SESSİZ oynayan video (ana
+     sayfa, arama, abonelikler: kartlar kendiliğinden oynar). Oynatma sayılmaz:
+     "çalıyor" diye bildirildiği için servis başlıyor, ekran açık tutuluyor,
+     uygulama arka plana atılınca da oynamayı sürdürüyordu (26 Kas 76 dk, 3 Ara
+     84 dk). Sesli çalan video (mini oynatıcı) önizleme değildir. */
+  function isPreview(v) {
+    return !!v && !!v.muted && !/^\/(watch|shorts)/.test(location.pathname);
+  }
   function notifyPlaying() {
     var v = q('video');
-    try { if (v && window.FireTube) window.FireTube.onPlaying(!v.paused && !v.ended); } catch (e) {}
+    try { if (v && window.FireTube) window.FireTube.onPlaying(!v.paused && !v.ended && !isPreview(v)); } catch (e) {}
   }
   ['play', 'playing', 'pause', 'ended'].forEach(function (ev) {
     document.addEventListener(ev, notifyPlaying, true);
@@ -216,10 +231,12 @@
 
   // Dokunma olmadan gelen kullanıcı duraklatmaları: medya düğmeleri
   // (preinject'teki mediaSession sarmalayıcısı __uykuUserPauseAt'i işaretler)
-  document.addEventListener('pause', function () {
+  document.addEventListener('pause', function (e) {
     // Kilit açıkken gelen pause bizimdir (__uykuPause / kilit dinleyicisi):
     // dokunuş kilidi önceden kaldırdığı için gerçek kullanıcı duraklatması kaçmaz
     if (holdPause) return;
+    // akışta gezinirken duran önizleme kullanıcının duraklatması değildir
+    if (e && e.target && isPreview(e.target)) return;
     var now = Date.now();
     if (now - lastUser < 5000 || now - (window.__uykuUserPauseAt || 0) < 5000) {
       pauseOwner = 'kullanıcı';
@@ -228,6 +245,8 @@
     }
   }, true);
   document.addEventListener('play', function (e) {
+    // önizlemenin başlaması kullanıcının duraklattığı videoyu "oynatıldı" saymaz
+    if (e.target && isPreview(e.target)) return;
     pauseOwner = null;
     setUserPause(false);
     if (e.target && e.target.tagName === 'VIDEO') {
@@ -812,15 +831,38 @@
       'ytm-statement-banner-renderer,ytm-brand-video-singleton-renderer,ytm-mini-game-card-view-model,' +
       'ytm-playables-shelf-renderer,ytm-banner-promo-renderer,ytm-mealbar-promo-renderer,' +
       'ytm-merch-shelf-renderer,ytm-ticket-shelf-renderer';
+  var NV_WRAP = 'ytm-rich-section-renderer,ytm-rich-item-renderer,ytm-item-section-renderer';
+  var NV_VIDEO = 'yt-lockup-view-model,ytm-video-with-context-renderer,ytm-compact-video-renderer,' +
+      'ytm-media-item,ytm-compact-radio-renderer,ytm-compact-playlist-renderer,ytm-playlist-video-renderer,' +
+      'ytm-shorts-lockup-view-model,ytm-shorts-lockup-view-model-v2,ytm-reel-item-renderer,ytm-reel-shelf-renderer';
+  // kapta, öğenin kendi içindekiler dışında video kartı var mı
+  function nvOtherVideo(box, el) {
+    var c = box.querySelectorAll(NV_VIDEO);
+    for (var i = 0; i < c.length; i++) if (!el.contains(c[i])) return true;
+    return false;
+  }
   var nonVideoSaid = false;
   function hideNonVideo() {
-    if (/\/(posts|community)(\/|$)/.test(location.pathname)) return;
+    // kanalın Gönderiler sekmesi ve gönderinin kendi sayfası (/post/<kimlik>): kullanıcı açtı
+    if (/\/(post|posts|community)(\/|$)/.test(location.pathname)) return;
     var found = document.querySelectorAll(NON_VIDEO);
     var n = 0;
     for (var i = 0; i < found.length; i++) {
-      var box = found[i].closest('ytm-rich-section-renderer,ytm-rich-item-renderer,ytm-item-section-renderer') || found[i];
-      if (box.style.display === 'none') continue;
-      box.style.display = 'none';
+      var el = found[i];
+      var box = el.closest(NV_WRAP);
+      var target = box || el;
+      /* Sarmalayıcı genel bir kapsa (videolarla aynı bölüm) bütün liste gizleniyordu:
+         yalnız öğenin, video içermeyen en geniş atası gizlenir. Videolar bölüme
+         sonradan eklendiyse önceden gizlenen bölüm geri açılır. */
+      if (box && nvOtherVideo(box, el)) {
+        if (box.__uykuNv) { box.__uykuNv = 0; box.style.display = ''; }
+        target = el;
+        while (target.parentElement && target.parentElement !== box
+            && !nvOtherVideo(target.parentElement, el)) target = target.parentElement;
+      }
+      if (target.style.display === 'none') continue;
+      target.style.display = 'none';
+      if (target === box) box.__uykuNv = 1;
       n++;
     }
     if (n && !nonVideoSaid) {
@@ -840,7 +882,8 @@
 
   function handleStall() {
     var v = q('video');
-    if (!v) return;
+    // duran önizleme "beklenmedik duraklama" değildir (arka planda biz durdururuz)
+    if (!v || isPreview(v)) { stallSince = 0; return; }
     if (v.paused && !v.ended && !adActive && !userPause && v.readyState >= 2
         && Date.now() - lastUser > 60000) {
       if (!stallSince) {
@@ -887,11 +930,36 @@
      sıradaki video yüklenip başlatılmadıysa), 60 sn'de sayfa yenilenir. Aynı
      video için en çok 2 yenileme: oynatılamayan video döngüye girmesin.
      Kullanıcı az önce dokunduysa (uyanık) elinin altında yenilenmez. */
-  var deadSince = 0, deadKicks = 0, deadAskedAt = 0;
+  var deadSince = 0, deadKicks = 0, deadAskedAt = 0, deadSkipSaid = null;
+  /* Oynatıcı videonun oynatılamadığını bildiriyorsa (üyelere özel, giriş / yaş
+     duvarı, kaldırılmış, başlamamış ön gösterim) boş oynatıcı doğrudur: "oynat"
+     komutu ve yenileme bir şeyi düzeltmez (10 dk'lık yenileme hakkını harcar).
+     Sıradaki video yüklenirken oynatıcıda öncekinin yanıtı kalır: kimlik uyuşmalı. */
+  function unplayable() {
+    try {
+      var p = player();
+      var r = p && p.getPlayerResponse ? p.getPlayerResponse() : null;
+      var s = r && r.playabilityStatus && r.playabilityStatus.status;
+      if (!s || s === 'OK') return null;
+      var id = r.videoDetails && r.videoDetails.videoId;
+      return !id || id === currentVid() ? s : null;
+    } catch (e) {
+      return null;
+    }
+  }
   function handleDeadPlayer() {
     var v = q('video');
     var dead = location.pathname === '/watch' && !adActive && !userPause
         && (!v || (v.paused && !v.ended && v.readyState < 2));
+    var why = dead ? unplayable() : null;
+    if (why) {
+      dead = false;
+      var skipKey = (currentVid() || '') + ':' + why;
+      if (skipKey !== deadSkipSaid) {
+        deadSkipSaid = skipKey;
+        say('video oynatılamıyor (' + why + ') — oynatıcı boş ama yenilenmeyecek');
+      }
+    }
     if (!dead) { deadSince = 0; deadKicks = 0; deadAskedAt = 0; return; }
     var now = Date.now();
     if (!deadSince) { deadSince = now; return; }
@@ -913,7 +981,8 @@
     try { rec = JSON.parse(sessionStorage.getItem('__uykuDead') || '{}') || {}; } catch (e) {}
     var n = rec.vid === vid ? (rec.n || 0) : 0;
     if (n >= 2) return;
-    if (uykuReload('oynatıcı ' + Math.round(ms / 1000) + ' sn\'dir boş (video yüklenmedi) — sayfa yenileniyor')) {
+    // yalnız yeni istek sayılır: bekleyen isteğin (ağ yok / mandal) yinelenmesi hak harcamaz
+    if (uykuReload('oynatıcı ' + Math.round(ms / 1000) + ' sn\'dir boş (video yüklenmedi) — sayfa yenileniyor') === true) {
       try { sessionStorage.setItem('__uykuDead', JSON.stringify({ vid: vid, n: n + 1 })); } catch (e) {}
     }
   }
@@ -924,13 +993,15 @@
      işlenir (mandal). Mandalsızken tek takılma 3 hakkın üçünü de harcıyor
      (30 Eki 01:43: aynı satır 3 kez), sonraki 10 dk hiçbir yenileme
      yapılamıyordu. Yönlendirme gerçekleşmezse (yeni belge gelmedi, sayfa hâlâ
-     ayakta) mandal 3 dk sonra kalkar. */
+     ayakta) mandal 3 dk sonra kalkar.
+     Dönüş: true = yeni istek alındı (yenilenecek ya da ağ bekleniyor),
+     'bekliyor' = önceki istek sürüyor, false = sınır doldu. */
   var reloadAskedAt = 0, reloadWaitsOnline = false, reloadRefusedSaidAt = 0;
   function uykuReload(reason) {
     var now = Date.now();
     if (reloadAskedAt) {
       // ağ bekleniyorsa bağlantı gelene kadar; 'online' olayı kaçtıysa aşağıdan sürer
-      if (reloadWaitsOnline ? navigator.onLine === false : now - reloadAskedAt < 180000) return true;
+      if (reloadWaitsOnline ? navigator.onLine === false : now - reloadAskedAt < 180000) return 'bekliyor';
     }
     var times = [];
     try { times = JSON.parse(sessionStorage.getItem('__uykuRL') || '[]'); } catch (e) {}
@@ -1011,7 +1082,8 @@
   var lastPos = -1, lastAdvanceAt = Date.now(), lastNudgeAt = 0, lastVideoEl = null;
   function handleBufferStall() {
     var v = q('video');
-    if (!v) { lastAdvanceAt = Date.now(); lastPos = -1; lastVideoEl = null; return; }
+    // önizleme takılırsa sayfa yenilenmez: bekçi yalnız gerçek oynatma içindir
+    if (!v || isPreview(v)) { lastAdvanceAt = Date.now(); lastPos = -1; lastVideoEl = null; return; }
     // Video elementi değiştiyse (yeni video) sayaç sıfırlanmalı — yoksa
     // "ilerlemiyor" sanılıp her videoda hatalı yenileme yapılırdı.
     if (v !== lastVideoEl) {
@@ -1391,6 +1463,11 @@
   }
 
   function tvKey(e) {
+    // Kumanda tuşu = kullanıcı uyanık (dokunuş gibi: kilit kalkar). Olay aşağıda
+    // durdurulduğu için belge düzeyindeki etkinlik dinleyicisi bu tuşları görmez:
+    // kilitten sonra kumandayla seçilen video geri duraklatılıyordu.
+    lastUser = Date.now();
+    holdPause = false;
     var dir = TV_DIRS[e.key] || TV_CODES[e.keyCode];
     var enter = e.key === 'Enter' || e.keyCode === 13;
     if (!dir && !enter) {
@@ -1516,6 +1593,7 @@
     ['diyalog', handleDialogs], ['durma', handleStall], ['takilma', handleBufferStall],
     ['otobaslat', autoStart], ['olu', handleDeadPlayer], ['videosonu', checkStopAtEnd],
     ['kalite', checkQuality], ['sponsor', checkSponsor], ['sesac', checkAutoMuted], ['tv', tvCheck],
+    ['onizleme', pausePreviews],
   ];
   function runChecks() {
     for (var i = 0; i < CHECKS.length; i++) run(CHECKS[i][0], CHECKS[i][1]);
@@ -1526,7 +1604,26 @@
      temizlik boşa CPU — MIUI ekran kapalıyken 10 dk'da %2'yi aşan renderer'ı
      öldürüyor. Servis kapalıysa (tik yok) 5 sn'de bir yedek tur atılır. */
   var bgMode = false, lastBgRun = 0, lastFgRun = 0;
-  window.__uykuBackground = function (on) { bgMode = !!on; };
+  window.__uykuBackground = function (on) {
+    bgMode = !!on;
+    if (bgMode) run('onizleme', pausePreviews);
+  };
+  /* Arka planda akış önizlemesi duraklatılır: sayfa kendini hep görünür sandığı
+     için önizleme ekran kapalıyken / uygulama arka plandayken de oynuyordu.
+     YouTube yeniden başlatırsa bir sonraki denetimde yine durur. */
+  var previewSaidAt = 0;
+  function pausePreviews() {
+    if (!bgMode) return;
+    var vs = document.querySelectorAll('video');
+    for (var i = 0; i < vs.length; i++) {
+      if (!isPreview(vs[i]) || vs[i].paused) continue;
+      try { vs[i].pause(); } catch (e) {}
+      if (!previewSaidAt || Date.now() - previewSaidAt > 600000) {
+        previewSaidAt = Date.now();
+        say('arka plan: akış önizlemesi duraklatıldı');
+      }
+    }
+  }
 
   function tickChecks() {
     var now = Date.now();
@@ -1553,7 +1650,8 @@
   window.__uykuStatus = function () {
     var v = q('video');
     if (!v) return 'video-yok';
-    return (v.paused ? (v.ended ? 'BITTI' : 'DURAKLADI') : 'caliyor')
+    // ONIZLEME: akıştaki sessiz önizleme oynuyor (Android "çalıyor" saymaz)
+    return (v.paused ? (v.ended ? 'BITTI' : 'DURAKLADI') : (isPreview(v) ? 'ONIZLEME' : 'caliyor'))
         + ' t=' + Math.floor(v.currentTime) + 's/' + Math.floor(v.duration || 0) + 's'
         + ' rs=' + v.readyState
         + (adActive ? ' [REKLAM]' : '')

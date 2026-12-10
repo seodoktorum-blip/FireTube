@@ -179,3 +179,97 @@ Toplam 22 öneri doğrulamadan geçti. Aynı konudakileri birleştirince 18 madd
 - **Ana sayfa ve Shorts reklam kartları için görsel filtreler:** yalnız görsel, uyandırmaz; maliyetine değmez.
 - **Engellenen isteklere CORS başlığı eklemek:** tek etkisi logcat'teki konsol gürültüsü; değeri yok, yeni bir hata yolu açabilir.
 - **targetSdk 36 hazırlığı (geri hareketi, kenar boşlukları):** uygulama kişisel ve elle kuruluyor, 36'ya geçme zorunluluğu yok; somut bir kullanıcı sorunu da yok.
+
+---
+
+# 10 Aralık 2026 — bağımsız gözden geçirme (v1.19.5) + telefon gözlemi
+
+Kaynak: v1.19.5 çalışma ağacının salt-okuma incelemesi (inject.js, preinject.js, MainActivity, PlaybackService; odak: sağlıklı sayfada yanlış tetiklenen otomatik eylemler) ve telefon günlükleri (30 Eki → 10 Ara). Her madde kodda yeniden okundu. Kanıt: **[G]** günlükte ya da telefonda görüldü · **[K]** kod yolu doğrulandı, günlükte iz yok · **[O]** olası (YouTube / WebView davranışına bağlı, denenmedi). Hiçbiri uygulanmadı. A8 v1.19.5'te yapıldı.
+
+## C) v1.19.6 adayları — C1-C11 v1.19.6'da yapıldı; C12, C13 ve fikirler açık
+
+**C1. Akış önizlemesi "oynatma" sayılıyor; arka planda oynuyor, servis açık kalıyor** · S–M · orta-yüksek (pil, veri) · [G] · `inject.js:209-215`, `MainActivity.java:1064-1081`, `PlaybackService.java:555-570`
+- **Neden:** `notifyPlaying` sayfadaki ilk `<video>` öğesinin her play / pause olayını Android'e bildiriyor; ana sayfadaki sessiz önizleme de servisi başlatıyor ve ekranı açık tutuyor. Uygulama ana sayfadayken arka plana atılırsa önizleme oynamayı sürdürüyor (sayfa kendini hep görünür sanıyor). Öğe `pause` olayı olmadan sıfırlanırsa (ekran açılınca yüzey tekmesi) `videoPlaying` true kalıyor: servisi durduran 5 dk'lık sayaç yalnız `onPlaying(false)` ile kuruluyor, 10 sn'lik durum sorgusu servis ömrünü düzeltmiyor.
+- **Görülen:** 10 Ara 20:34 (deneme sonrası): önizleme 13 dk oynadı (`NABIZ: caliyor …/4539s sayfa=/`, öğe `yt-lockup-view-model` içinde, sessiz), 20:47'de sıfırlandı, servis 21:29'a kadar `DURAKLADI t=0s/0s` nabzıyla açık kaldı; 21:13'te "EKRAN: 25 dk dokunulmadı" (Java hâlâ "çalıyor" sanıyordu). 26 Kas (76 dk) ve 3 Ara (84 dk, video bitene kadar) aynı; üçü de deneme sonrası. Kullanıcının kendi kullanımında yalnız tek dakikalık izler (gece akışta gezinirken).
+- **Ne yapılacak:** yalnız izleme / Shorts oynatıcısı "çalıyor" sayılsın (önizleme servisi başlatmasın; "kullanıcı duraklattı" günlük gürültüsü de biter); uygulama arka plana geçince akış önizlemesi duraklatılsın; durum sorgusu 5 dk boyunca "çalmıyor" derse servis dursun.
+- **Durum:** v1.19.6'da yapıldı — sessiz + izleme/Shorts dışı = önizleme (durum ONIZLEME, servis başlamaz), ekran kapanınca / arka planda duraklatılır; durum sorgusu "çalmıyor" deyince servis 5 dk sonra durur (emülatörde doğrulandı)
+
+**C2. Eski WebView yolunda yönlendirme belgesi "ön scriptsiz sayfa" sanılıyor (v1.19.5 yan etkisi)** · S · yüksek, yalnız eski WebView (TV kutusu) · [K] · `MainActivity.java:546-547, 828-840`, `inject.js:41-44`
+- **Neden:** yeniden yazma yolunda 3xx yanıtı için YouTube adresi altında `<script>location.replace(…)</script>` belgesi sunuluyor. inject.js bu belgeye de enjekte ediliyor, `__firePre` yok → `noPreinject()` → 1,5 sn sonra `web.reload()` (5 dk'da en çok bir).
+- **Senaryo:** TV kutusunda Google girişi: `/signin` 302 → ara belge → 1,5 sn sonra o an açık olan sayfa (giriş sayfası ya da tek kullanımlık SetSID adımı) yeniden yüklenir. inject'in ara belgeye yetişmesi WebView zamanlamasına bağlı; denenmedi.
+- **Ne yapılacak:** ara belge işaretlensin (`<script>window.__firePre=1;location.replace(…)</script>`); test. TV kutusuna 1.19.5 bundan sonra kurulsun.
+- **Durum:** v1.19.6'da yapıldı — RedirectStub ara belgesi window.__firePre=1 taşır (zorla eski yolla emülatörde doğrulandı)
+
+**C3. Kurtarma adresi (`lastUrl`) gerçekleşmemiş gezinmeyle eziliyor** · S · orta · [O] · `MainActivity.java:715` (kullanım: 973, 908, 1860, 1767)
+- **Neden:** `onPageFinished` gelen adresi koşulsuz `lastUrl` yapıyor; WebView bu geri çağrıyı iptal edilen gezinmeler için de veriyor (aynı dosyada 722-727 notu), `shouldOverrideUrlLoading`'in tarayıcıya verdiği dış bağlantılar dahil.
+- **Senaryo:** açıklamadaki dış bağlantıya dokun (tarayıcıda açılır), geri dön, aynı videoyla uyu → gece renderer ölünce kurtarma dış adresi uygulamanın içinde yükler; video gelmez.
+- **Ne yapılacak:** `lastUrl` yalnız `doUpdateVisitedHistory`'de ya da `url.equals(view.getUrl())` ise güncellensin.
+- **Durum:** v1.19.6'da yapıldı — PageUrl.settled: yalnız görünümün adresiyle aynı olan "bitti" saklanır (yalnız test)
+
+**C4. Duraklatılmış videoda konum 3 dk sonra atılıyor; adresteki eski `t=` kullanılıyor** · S · orta · [K] · `MainActivity.java:1772-1773`
+- **Neden:** `resumeUrl` son durum 3 dk'dan eskiyse adresi olduğu gibi döndürüyor. Durum sorgusu duraklatmadan 5 dk sonra kesildiği için duraklatılmış her video bu dala düşüyor (konumu değişmediği hâlde); "olduğu gibi" önceki kurtarmanın bıraktığı `t=`'yi de taşıyor.
+- **Senaryo:** gece kurtarması 30. dk'da adrese `t=1797s` bıraktı; video 92. dk'da duraklatıldı; renderer daha sonra öldü → sayfa 29:57'de açılır, oynatınca oradan başlar.
+- **Ne yapılacak:** son durum DURAKLADI ise konum bayatlamasın; kullanılabilir konum yoksa eski `t=` atılsın (`withoutStart`).
+- **Durum:** v1.19.6'da yapıldı — Resume: duraklatılmış videoda konum bayatlamaz, kullanılamayan konumda eski t= atılır (yalnız test)
+
+**C5. Zamanlayıcı dolunca Java'daki duraklatma niyeti silinebiliyor** · S · zamanlayıcı kullanılırsa yüksek · [K] · `PlaybackService.java:491-495, 533-545, 566-569`
+- **Neden:** her 10. tikte durum sorgusu `onTimerTick`'ten önce kuyruğa giriyor; sayfa önce "caliyor" yanıtını üretiyor, sonra duraklatılıyor. Yanıtın geri çağrısı `onTick` bittikten sonra çalışıp `holdPaused = false` yapıyor: sayfa duraklatılmış, Java "niyet yok" durumunda kalıyor (sonraki sorgular yalnız siler, kurmaz).
+- **Senaryo:** zamanlayıcı bir durum tikinde doldu (10'da 1); sonra renderer öldü ya da sayfa yenilendi → yeni sayfa duraklatılmış açılmaz, video sesli başlar.
+- **Günlük:** 30 Eki → 10 Ara arasında zamanlayıcı hiç kullanılmamış (0 `ZAMANLAYICI` satırı). Aynı yarış kulaklık / telefon / bildirim / kullanıcı duraklatmasında yalnız ms'lik pencerede.
+- **Ne yapılacak:** durum sorgusuna sıra numarası; son `pausePage` / `setHold(true)`'dan önce çıkmış "caliyor" yanıtı yok sayılsın; durum `[KULLANICI-DURDURDU]` taşıyorsa niyet kurulsun. Karar ayrıştırılıp JUnit ile sınansın.
+- **Durum:** v1.19.6'da yapıldı — holdSeq: niyet değişiminden önce çıkmış yanıt yok sayılır; [KULLANICI-DURDURDU] taşıyan yanıt Java'da kaybolan niyeti kurar (yalnız test)
+
+**C6. Devralınan duraklatma, dokunuşsuz `play` uçuştayken düşüyor** · S · düşük (ms'lik pencere, her duraklatılmış yeniden yüklemede) · [K] · `inject.js:151-168`, `preinject.js:62-72`
+- **Neden:** inject kurulurken video "duraklatılmamış" görünüyorsa "kullanıcı oynattı" sayıp niyeti kaldırıyor; `early` hâlâ true ise (dokunuş yok) bu ancak YouTube'un kendi `play()` çağrısı olabilir (olayı henüz dağıtılmamış).
+- **Ne yapılacak:** dal `!early` koşuluna bağlansın; `early` iken video duraklatılıp niyet korunsun. Harness'e "play() çağrıldı, olay bekliyor" durumu eklenmeli.
+- **Durum:** v1.19.6'da yapıldı — dokunuş yokken başlayan oynatma duraklatılır, niyet korunur (inject-hold.test.js)
+
+**C7. `hideNonVideo`: tek gönderi sayfası gizleniyor; sarmalayıcı videolarla birlikte gizlenebilir** · S · orta · [K] desen, [O] sayfa yapısı · `inject.js:817, 821`
+- **Neden:** muafiyet deseni `/posts` ve `/community`'yi kapsıyor, `/post/<kimlik>`'i kapsamıyor; gizleme hedefi en yakın `ytm-item-section-renderer` (çok öğeli genel kap).
+- **Senaryo:** kanal → Gönderiler → bir gönderiye dokun → gönderinin kendisi gizlenir, yalnız yorumlar kalır. YouTube bir anket / bant öğesini video listesiyle aynı kaba koyarsa bütün liste gizlenir.
+- **Ne yapılacak:** desen `/(post|posts|community)(/|$)`; sarmalayıcı yalnız içinde video öğesi yoksa gizlensin.
+- **Durum:** v1.19.6'da yapıldı — /post/ muaf; yalnız videosuz sarmalayıcı gizlenir, videolar gelince geri açılır (inject-feed.test.js)
+
+**C8. Ölü oynatıcı bekçisi boş oynatıcının doğru olduğu sayfalarda da çalışıyor; sayaç yanlış sayıyor** · S · düşük · [K] mantık, [O] sayfa yapısı · `inject.js:891-919, 931-934`
+- **Neden:** "duraklı, veri yok, kullanıcı duraklatmamış" ölçütü yaklaşan ön gösterimi ve oynatılamayan videoyu (üyelere özel, yaş / giriş duvarı, kaldırılmış) da tutuyor. Sayaç `uykuReload` true dönünce artıyor; mandallı ya da ağ bekleyen istekte de true dönüyor.
+- **Senaryo:** ön gösterim bekleme sayfasında 30 sn dokunmadan bekle → 8. ve 20. sn "oynat", ~60. sn'de yenileme, bir dakika sonra yine (10 dk'lık 3 hakkın 2'si). Emülatörde bot duvarı sayfasında görüldü (1 yenileme). Ağ 5 dk yokken sayaç yenileme olmadan 2'ye çıkar.
+- **Ne yapılacak:** `playabilityStatus.status` var ve `OK` değilse bekçi çalışmasın; `uykuReload` "zaten bekliyor"u ayrı döndürsün.
+- **Durum:** v1.19.6'da yapıldı — playabilityStatus OK değilse oynat / yenile yapılmaz; bekleyen istek hak harcamaz (inject-dead.test.js 11-16; getPlayerResponse mobil oynatıcıda var — emülatör)
+
+**C9. Kurtarma erken bırakılıyor** · M · düşük-orta · [K] · `MainActivity.java:962-965, 1048-1059, 1489-1496, 1847-1856, 901-906`
+- **Neden:** (a) `rebuildWebView`'den 5 dk sonra, `play` gelmediyse servis durur ve sayfa dondurulur; bekleyen yükleme / ağ denemesi olsa da. Uyku kilidi gidince kalan denemeler derin uykuda durur, sonradan gelen sayfa donuk WebView'e düşer. (b) `netRetries` hata denemeleriyle (30+60+120+9×300 sn ≈ 49 dk) yavaş yükleme denemelerinin (12×45 sn) ortak 12'lik bütçesi; bitince yalnız `onAvailable` kurtarır (Wi-Fi bağlı, internet yoksa gelmez).
+- **Senaryo:** gece modem yeniden başlarken renderer ölür → 5. dk'da bırakılır; ya da 49 dk'dan uzun kesinti → hata sayfası sabaha kadar kalır. Günlükte "sınır doldu (12)" 0 kez.
+- **Ne yapılacak:** bekleyen kurtarma varken (`mainFrameError || docPendingSince != 0 || pendingUrl != null`, niyet yokken) durdurma ertelensin; sınırdan sonra ~10 dk'da bir yavaş deneme; `NET_CAPABILITY_VALIDATED` değişiminde de denensin.
+- **Durum:** v1.19.6'da yapıldı — bekleyen kurtarmada servis durdurma / dondurma her kesintide en çok 60 dk ertelenir; 12 denemeden sonra 10 dk'da bir; internet VALIDATED olunca hemen deneme (emülatörde doğrulandı; denemede bulunan bölüm başlangıcı hatası — ikinci kesinti ilkinin başlangıcını devralıyordu — da düzeltildi)
+
+**C10. 5xx / 429 yeniden denemesi etkileşimli sayfayı da yeniliyor** · S · düşük · [O] · `MainActivity.java:698-710`, `FetchPolicy.java:40-42`
+- **Senaryo:** Google "olağan dışı trafik" doğrulaması (`google.com/sorry`, 429) uygulama içinde açılır; 30 sn sonra, sonra 60 sn sonra sayfa doğrulama ortasında yeniden yüklenir. Günlükte "HTTP … ile döndü" 0 kez.
+- **Ne yapılacak:** yalnız youtube.com alan adlarında denensin ya da hatadan sonraki ilk dokunuşta deneme iptal edilsin.
+- **Durum:** v1.19.6'da yapıldı — FetchPolicy.retryPage: yalnız youtube.com alan adları (emülatörde google.com/sorry 429 sayfası yenilenmedi)
+
+**C11. TV: yön / Tamam tuşları kullanıcı etkinliği sayılmıyor** · S · TV · [K] · `inject.js:1393-1404, 181-186, 1310-1321`, `preinject.js:89-92`
+- **Neden:** `tvKey` pencere düzeyinde yakalayıp `stopImmediatePropagation()` çağırıyor; `lastUser`'ı güncelleyen ve kilidi kaldıran belge düzeyindeki dinleyici bu tuşları görmüyor. `tvActivate` programla tıklıyor (işaretçi olayı yok).
+- **Senaryo:** TV'de herhangi bir duraklatma kilidinden sonra yön tuşu + Tamam ile başka video seç → YouTube'un oynatması geri duraklatılır, ikinci Tamam gerekir. "Kullanıcı az önce etkindi" korumaları da TV'de devreye girmez.
+- **Ne yapılacak:** `tvKey` işlediği tuşlarda `lastUser = Date.now(); holdPause = false;`, `tvActivate` `__uykuUserPlayAt` kursun.
+- **Durum:** v1.19.6'da yapıldı — işlenen TV tuşları kullanıcı etkinliği sayılır (inject-tv.test.js)
+
+**C12. Dokunuş dışı duraklamalar birkaç saniyede geri alınıyor** · M · bilinmiyor · [O] · `inject.js:866-880, 841-859`
+- **Neden:** sayfa dokunuşu (5 sn) ya da `__uykuPause` olmayan her duraklama "sistem duraklaması" sayılıp `autoStart` (≤3 sn) / `handleStall` ile sürdürülüyor. Başka uygulama sesi alınca (sesli mesaj, müzik, Asistan) WebView videoyu duraklatırsa bu da geri alınır.
+- **Günlük:** 6 haftada 10 "otomatik başlatma deneniyor"; hepsi video geçişinde ya da uygulama öne gelirken, başka uygulamayla çakışma izi yok.
+- **Ne yapılacak:** önce elle deneme (FireTube arka planda çalarken WhatsApp sesli mesajı). Sorun varsa: dokunuşsuz duraklamadan ~1 sn sonra `AudioManager.isMusicActive()` true ise `__uykuPause('başka uygulama')`, o ses bitince bırakılsın.
+
+**C13. İzleme sayfası dışında (mini oynatıcı) çalan video kurtarılamıyor** · M · düşük · [O] · `inject.js:975-978`, `MainActivity.java:1772-1776`, `PlaybackService.java:47-48`
+- **Neden:** iki kurtarma yolu da sayfa adresini geri yükler; konum yalnız `sayfa=/watch` için tutulur.
+- **Günlük:** `/watch` dışı uzun "caliyor" dizilerinin hepsi C1 (akış önizlemesi); 19 Kas → 10 Ara arasındaki 13 renderer ölümünün 13'ü `/watch`'ta ve 13'ünde de kurtarma sayfayı kaldığı saniyeden yükledi. Kullanıcı mini oynatıcıyla uyumuyor görünüyor.
+- **Ne yapılacak (gerekirse):** çalan videonun kimliği durum satırına eklensin, kurtarma `/watch?v=…&t=…` kursun.
+
+## Fikirler (hata değil)
+- **C14.** Duraklatma niyeti varken kurtarmada sayfa hiç yüklenmesin (ölü görünüm değiştirilsin, `loadUrl` bir sonraki `onStart`'a kalsın): C5 / C6 sınıfını ve duraklatılmış sayfanın arka plan yükünü ortadan kaldırır.
+- **C15.** `lastStatusAt`, `lastPosAt`, `lastTouchAt`, `timerEndAt` için `SystemClock.elapsedRealtime()`: 2 dk'dan büyük saat düzeltmesi yanlış "durum-2dk" kurtarması tetikler, zamanlayıcıyı kaydırır.
+- **C16.** Test boşlukları: duraklatma kilidi (userPause / holdPause / `__uykuPause` / `__uykuResume` / devralma), autoStart, handleStall, reklam, checkAutoMuted, hideNonVideo testsiz. PlaybackService'in niyet / zamanlayıcı / arama mantığı ve MainActivity'nin bekleme / ağ denemesi makinesi FetchPolicy gibi ayrıştırılabilir.
+- **C17.** Küçük sağlamlaştırmalar: `touchInnerScroll` `onPageStarted`'da sıfırlansın (hata sayfasında bayat değer aşağı çek-yenileyi engeller); "durum-2dk" yolunda asılı renderer sonlandırılsın (API 29+); kısa uygulama değişiminde 144p'ye inme ~30 sn gecikmeli olsun; reklam yedek seçicilerine (`inject.js:444`, belge geneli) görünürlük denetimi; `handleDialogs` metin eşleşmeyince son düğmeye basmasın (`inject.js:595`).
+- **C18.** Özellik: izleme sayfasındaki liste panelinde öğe menüsü (kaldır / taşı; mobil site sunmuyor); sıralamada sayfa yenilenmeden güncelleme.
+- **C19.** TV kutusuna 1.19.5 (C2'den sonra) + bekleyen TV denemeleri (medya tuşları, kumandayla taşıma menüsü).
+
+## Temiz çıkanlar (dikkatle bakıldı, bulgu yok)
+Boş sayfa bekçisi (öğe sayısı düzeltmesinden sonra), preinject'in çerçeve / embed koruması ve köprü okuması, yavaş yükleme makinesi (yanlış yenileme yok), iş parçacığı güvenliği (tek zararlı sıralama C5), dondurma / çözme, aşağı çek-yenile koruması, liste sıralama ve `handleDialogs` (dokunuş olmadan hesabı değiştiren bir denetime ulaşan yol yok), checkAutoMuted / checkQuality / handleBufferStall / video sonunda dur.

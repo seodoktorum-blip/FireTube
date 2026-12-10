@@ -136,4 +136,71 @@ const reloadSaid = (h) => h.said(/^oynatıcı \d+ sn'dir boş/).length;
   assert(!/[?&]t=/.test(h.navs[0].to), 'başka videonun konumu eklenmemeli: ' + h.navs[0].to);
 }
 
+// Oynatıcının videoyla ilgili bildirdiği durum (YouTube oynatıcı API'si)
+const withStatus = (status, videoId) => makePlayer({
+  getPlayerResponse() {
+    return Object.assign({ playabilityStatus: { status } }, videoId ? { videoDetails: { videoId } } : {});
+  },
+});
+
+// 11) Video oynatılamıyorsa (üyelere özel, giriş / yaş duvarı, kaldırılmış,
+//     başlamamış ön gösterim) boş oynatıcı doğrudur: dokunulmaz. Eskiden 8. ve
+//     20. sn'de "oynat", 60. sn'de yenileme (iki kez) yapılıyordu
+['UNPLAYABLE', 'LOGIN_REQUIRED', 'ERROR', 'LIVE_STREAM_OFFLINE'].forEach((status) => {
+  const player = withStatus(status, 'abcdefghijk');
+  const h = makePage({ video: deadVideo(), player });
+  h.advance(150);
+  assert.strictEqual(plays(player), 0, status + ': oynat komutu gitmemeli');
+  assert.strictEqual(h.navs.length, 0, status + ': sayfa yenilenmemeli');
+});
+
+// 12) Kaldırılmış videoda yanıtta video bilgisi olmaz: durum yine geçerlidir
+{
+  const player = withStatus('ERROR', null);
+  const h = makePage({ video: deadVideo(), player });
+  h.advance(150);
+  assert.strictEqual(plays(player), 0);
+  assert.strictEqual(h.navs.length, 0);
+}
+
+// 13) Oynatılabilir videoda (OK) bekçi çalışmayı sürdürür
+{
+  const h = makePage({ video: deadVideo(), player: withStatus('OK', 'abcdefghijk') });
+  h.advance(70);
+  assert.strictEqual(h.navs.length, 1, 'oynatılabilir video yüklenmediyse yenilenmeli');
+}
+
+// 14) Önceki videonun yanıtı (sıradaki yüklenirken oynatıcıda kalır) sayılmaz
+{
+  const h = makePage({ video: deadVideo(), player: withStatus('UNPLAYABLE', 'ONCEKIVIDEO') });
+  h.advance(70);
+  assert.strictEqual(h.navs.length, 1, 'başka videonun durumu bekçiyi durdurmamalı');
+}
+
+// 15) Oynatıcı API'si hata verirse bekçi yine çalışır
+{
+  const player = makePlayer({ getPlayerResponse() { throw new Error('hazır değil'); } });
+  const h = makePage({ video: deadVideo(), player });
+  h.advance(70);
+  assert.strictEqual(h.navs.length, 1);
+  assert.deepStrictEqual(h.said(/^HATA/), []);
+}
+
+// 16) Ağ yokken yinelenen istek sayaca bir kez yazılır. Bağlantı gelince yapılan
+//     TEK yenileme iki hakkı birden harcıyordu: yeni sayfa da boş kalırsa yenilenmiyordu
+{
+  const store = makeStore();
+  const h1 = makePage({ video: deadVideo(), player: makePlayer(), sessionStore: store, online: false });
+  h1.advance(400); // istek ~61. sn'de, yinelemesi ~241. sn'de
+  assert.strictEqual(h1.navs.length, 0, 'ağ yokken yenilenmez');
+  h1.page.online = true;
+  h1.fireWindow('online');
+  h1.advance(3);
+  assert.strictEqual(h1.navs.length, 1, 'bağlantı gelince bir kez yenilenir');
+  assert.strictEqual(JSON.parse(store.getItem('__uykuDead')).n, 1, 'tek yenileme tek hak');
+  const h2 = makePage({ video: deadVideo(), player: makePlayer(), sessionStore: store, now: h1.now() });
+  h2.advance(70);
+  assert.strictEqual(h2.navs.length, 1, 'yenilenen sayfa da boşsa ikinci hak kullanılabilmeli');
+}
+
 console.log('inject-dead.test.js: tüm testler geçti');

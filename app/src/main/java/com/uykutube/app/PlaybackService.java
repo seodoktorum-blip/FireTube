@@ -72,6 +72,11 @@ public class PlaybackService extends Service {
        bilgiyle duraklatılmış açılır (MainActivity ön script'e gömer). */
     private static volatile boolean holdPaused = false;
     private static volatile String holdNote = null; // nedeni (kurtarma: "video bitti")
+    /* Niyetin her değişiminde artar (PlaybackService.class kilidiyle). Durum
+       sorgusu gönderildiği andaki sırayı taşır: yanıt gelene kadar niyet
+       değiştiyse yanıt eski durumu anlatıyordur, niyete dokunmaz (zamanlayıcı
+       durum tikinde dolunca "caliyor" yanıtı niyeti siliyordu). */
+    private static int holdSeq = 0;
 
     /* Video "bitti" durumuna ne zaman girdi (elapsedRealtime; 0 = bitmedi).
        Kurtarmada bitmiş duran video yeniden çalmasın diye (Recovery.openPaused). */
@@ -214,7 +219,7 @@ public class PlaybackService extends Service {
         if (!reason.startsWith("telefon")) cancelCallResume();
         // Sayfa hazır olmasa da (yükleniyor / hata sayfası) niyet korunur:
         // sayfa yüklenince duraklatılmış açılır
-        holdPaused = true;
+        markHold(true);
         MainActivity a = MainActivity.instance;
         if (a == null || a.web == null) {
             if (cb != null) cb.on(false);
@@ -232,7 +237,7 @@ public class PlaybackService extends Service {
     }
 
     private void resumePage(String reason) {
-        holdPaused = false;
+        markHold(false);
         cancelCallResume();
         MainActivity a = MainActivity.instance;
         if (a == null || a.web == null) return;
@@ -288,14 +293,38 @@ public class PlaybackService extends Service {
         return System.currentTimeMillis() - s.callStartedAt < 3 * 3600 * 1000L;
     }
 
-    static void setHold(boolean on) {
+    static synchronized void setHold(boolean on) {
         holdPaused = on;
         holdNote = null;
+        holdSeq++;
     }
 
-    static void setHold(boolean on, String note) {
+    static synchronized void setHold(boolean on, String note) {
         holdPaused = on;
         holdNote = on ? note : null;
+        holdSeq++;
+    }
+
+    // duraklatma / devam düğmeleri: neden (holdNote) duraklatmada korunur
+    private static synchronized void markHold(boolean on) {
+        holdPaused = on;
+        if (!on) holdNote = null;
+        holdSeq++;
+    }
+
+    private static synchronized int holdSeq() {
+        return holdSeq;
+    }
+
+    /* Durum yanıtının niyete etkisi (StatusSync.hold). seq: sorgu gönderilirken
+       okunan sıra. Dönüş: niyet bu yanıtla yeniden kuruldu (Java'da kaybolmuştu). */
+    private static synchronized boolean holdFromStatus(String status, int seq) {
+        Boolean on = StatusSync.hold(status, seq != holdSeq);
+        if (on == null) return false;
+        boolean restored = on && !holdPaused;
+        holdPaused = on;
+        if (!on) holdNote = null;
+        return restored;
     }
 
     static boolean isHoldPaused() {
@@ -490,8 +519,9 @@ public class PlaybackService extends Service {
                 a.web.evaluateJavascript("window.__uykuTick && window.__uykuTick()", null);
                 if (++tickCount % 10 == 0) {
                     final boolean heartbeat = tickCount % 60 == 0;
+                    final int seq = holdSeq();
                     a.web.evaluateJavascript("window.__uykuStatus ? window.__uykuStatus() : 'yok'",
-                            v -> onStatus(v, heartbeat));
+                            v -> onStatus(v, heartbeat, seq));
                     a.web.evaluateJavascript("window.__uykuMeta ? window.__uykuMeta() : ''", this::onMeta);
                 }
                 // Donuk-renderer bekçisi: durum 2 dakikadır hiç gelmiyorsa sayfa
@@ -552,7 +582,7 @@ public class PlaybackService extends Service {
         if (a != null) a.updateChip();
     }
 
-    private void onStatus(String v, boolean heartbeat) {
+    private void onStatus(String v, boolean heartbeat, int seq) {
         MainActivity ma = MainActivity.instance;
         if (ma != null) ma.lastStatusAt = System.currentTimeMillis();
         Log.d(TAG, "durum: " + v);
@@ -561,17 +591,20 @@ public class PlaybackService extends Service {
         if (heartbeat) AppLog.write(this, "NABIZ: " + s);
         if (!s.startsWith("BITTI")) endedSince = 0;
         else if (endedSince == 0) endedSince = android.os.SystemClock.elapsedRealtime();
+        // sorgudan sonra niyet değişti (duraklatıldı / sürdürüldü): yanıt eski
+        boolean stale = seq != holdSeq();
         // Oynatma durumu yalnız olaylarla değil, 10 sn'de bir sorgu ile de eşitlenir
         // (kurtarmada "pause" olayı gelmeden sayfa yok edilebiliyor)
-        if (s.startsWith("caliyor")) {
-            onPlayState(true);
-            holdPaused = false; // video çalıyorsa duraklatma niyeti yoktur (kendini düzeltme)
+        Boolean nowPlaying = StatusSync.playing(s);
+        if (!stale && nowPlaying != null) onPlayState(nowPlaying);
+        if (ma != null && StatusSync.dropPlaying(s, stale, ma.videoPlaying)) ma.statusNotPlaying(s);
+        if (holdFromStatus(s, seq)) {
+            AppLog.write(this, "DURAKLATMA: sayfa niyet taşıyor, Java'da yoktu — yeniden kuruldu");
         }
-        else if (s.startsWith("DURAKLADI") || s.startsWith("BITTI") || s.equals("video-yok")) onPlayState(false);
         // Kurtarmada kaldığı saniyeden devam için son konum (reklam/canlı hariç)
         Matcher m = STATUS_POS.matcher(s);
         if (ma != null && m.find() && !s.contains("[REKLAM]") && Long.parseLong(m.group(3)) > 0) {
-            ma.notePosition(Long.parseLong(m.group(2)));
+            ma.notePosition(Long.parseLong(m.group(2)), "DURAKLADI".equals(m.group(1)));
         }
     }
 

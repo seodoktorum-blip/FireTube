@@ -74,4 +74,23 @@ public class FetchPolicyTest {
         assertFalse(FetchPolicy.retryHttp(200));
         assertFalse(FetchPolicy.retryHttp(302));
     }
+
+    @Test
+    public void youtubeSayfasiSunucuHatasindaYenidenDenenir() {
+        assertTrue(FetchPolicy.retryPage(503, "m.youtube.com"));
+        assertTrue(FetchPolicy.retryPage(429, "www.youtube.com"));
+        assertTrue(FetchPolicy.retryPage(500, "youtube.com"));
+        assertFalse(FetchPolicy.retryPage(404, "m.youtube.com"));
+    }
+
+    /* C10: Google "olağan dışı trafik" doğrulaması (google.com/sorry, 429) uygulama
+       içinde açılır; 30 sn sonra, sonra 60 sn sonra doğrulamanın ortasında
+       yeniden yükleniyordu. Yalnız YouTube sayfaları yeniden denenir. */
+    @Test
+    public void baskaAlanAdindaYenidenDenenmez() {
+        assertFalse(FetchPolicy.retryPage(429, "www.google.com"));
+        assertFalse(FetchPolicy.retryPage(503, "accounts.google.com"));
+        assertFalse(FetchPolicy.retryPage(503, "notyoutube.com"));
+        assertFalse(FetchPolicy.retryPage(503, null));
+    }
 }

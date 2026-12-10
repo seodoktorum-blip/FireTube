@@ -16,10 +16,11 @@ const block = src.slice(start, end);
 function harness(video) {
   let now = 1000000;
   const said = [], reloads = [];
-  const env = new Function('q', 'say', 'uykuReload', 'Date',
+  // isPreview: buradaki videolar izleme sayfasının oynatıcısıdır (önizleme testi: inject-preview.test.js)
+  const env = new Function('q', 'say', 'uykuReload', 'Date', 'isPreview',
     'var adActive = false, userPause = false;\n' + block + '\nreturn handleBufferStall;');
   const fakeDate = { now: () => now };
-  const tick = env(() => video, (m) => said.push(m), (r) => { reloads.push(r); return true; }, fakeDate);
+  const tick = env(() => video, (m) => said.push(m), (r) => { reloads.push(r); return true; }, fakeDate, () => false);
   return {
     said, reloads,
     run(seconds, eachSecond) {
