@@ -1,4 +1,4 @@
-Şu an: v1.19.5 telefonda kurulu, Faz 4 (bağımsız gözden geçirme sürüyor) | Son yapılan: Faz 1-3 bitti: Shorts yanlış alarmı + ön script belge başlangıcı betiği; telefonda doğrulandı; commit yok | Sıradaki: gözden geçirme bulguları doğrulanıp kullanıcıya liste; commit/push kullanıcı isterse
+Şu an: v1.19.5 telefonda kurulu, push edildi; Faz 4 (bağımsız gözden geçirme → liste) sürüyor | Son yapılan: 1.19.5 commit + push (1b780d5) | Sıradaki: gözden geçirme bulguları doğrulanıp kullanıcıya liste; TV kutusuna 1.19.5 kurulmadı; GitHub Release hâlâ v1.19.2 (istenirse)
 
 # FireTube — plan
 
@@ -54,6 +54,7 @@ Faz 3 — sürüm
 - [x] 3.1 JUnit 58 + JS 9 dosya geçti (run-all.js eklendi); 1.19.5 (versionCode 26); CHANGELOG + README (TR/EN, mimari tablosu) — eski madde: + derleme, 1.19.5 (versionCode 26), CHANGELOG/README; JS testleri tek komutla
 - [x] 3.2 Telefon (10 Ara 20:25, WebView 158): "ON-SCRIPT: belge başlangıcı betiği", ön script açılışla aynı saniyede, anahtarlar 20/3, oturum açık; gerçek dokunuşla video sesli oynadı, get_watch'tan 4 reklam alanı silindi; konsolda Trusted Types/CSP ihlali 0; Shorts 50 sn açık kaldı: uyarı/yenileme yok (telefonda da ytm-app metni 0 / 57 öğe); liste ⋮ menüsünde 4 taşıma seçeneği (simgeler removeChild ile boş). Denenmedi: yeni yolda gerçek taşıma isteği, gece kurtarması — eski madde: + doğrula (açılış, ön script, oynatma, Shorts 30 sn+, liste menüsü)
 - [x] 3.3 Telefonda gerçek hareketlerle (10 Ara 20:31-20:34): izleme sayfasındaki liste panelinde yukarı itince scrollTop 0 → 312, aşağı çekince 312 → 87, sayfa YENİLENMEDİ (v1.19.3 madde 2.6 artık doğrulandı); yeni yolda (Trusted Types yürürlükte) "En alta taşı" çalıştı ("now" listesinde geçici videoyla; liste eski hâline getirildi, "gece"ye dokunulmadı)
+- [x] 3.4 Commit + push: 1b780d5 (seodoktorum-blip hesabıyla)
 Faz 4 — diğer iyileştirmeler: bağımsız gözden geçirme → kullanıcıya liste (uygulanmaz, karar kullanıcının)
 
 ## Açık işler
