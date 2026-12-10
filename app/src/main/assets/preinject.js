@@ -4,12 +4,34 @@
    (uBlock Origin tarzı) tekniği — oynatıcıya reklam verisinin hiç ulaşmaması. */
 (function () {
   if (window.__firePre) return;
+  /* Belge başlangıcı betiği olarak kayıtlıyken eşleşen her çerçevede çalışır:
+     yalnız ana çerçevede ve gömülü oynatıcı (/embed/) dışındaki sayfalarda
+     kurulur (belge yeniden yazılan eski yolla aynı kapsam). */
+  try {
+    if (window.top && window.top !== window) return;
+    if (typeof location !== 'undefined' && String(location.pathname || '').indexOf('/embed/') === 0) return;
+  } catch (e) {}
   window.__firePre = true;
 
   function say(m) { try { if (window.FireTube) window.FireTube.log('[ön] ' + m); } catch (e) {} }
 
   // Belge geldi: uygulamanın "bağlantı bekleniyor" bildirimi kalkar
   try { if (window.FireTube && window.FireTube.docArrived) window.FireTube.docArrived(); } catch (e) {}
+
+  /* Açılış verisi (TV bayrağı, güncel reklam anahtarları, önceki duraklatma)
+     köprüden okunur: belge başlangıcı betiği bir kez kaydedildiği için Android
+     bu değerleri betiğin önüne gömemez. JSON'dur (YouTube Trusted Types
+     uyguluyor: eval yok). Eski yolda değerler ayrıca gömülüdür (aynı değerler). */
+  try {
+    var bootTxt = window.FireTube && window.FireTube.boot ? window.FireTube.boot() : '';
+    var boot = bootTxt ? JSON.parse(bootTxt) : null;
+    if (boot) {
+      if (boot.tv) { window.__uykuTv = 1; window.__uykuTvCaptions = !!boot.cap; }
+      if (boot.adKeys) window.__FIRE_RULES = { adKeys: boot.adKeys };
+      if (boot.ubo) window.__FIRE_UBO_KEYS = boot.ubo;
+      if (boot.hold) { window.__uykuHoldBoot = 1; window.__uykuHoldOwner = boot.owner || 'önceki duraklatma'; }
+    }
+  } catch (e) {}
 
   /* Medya düğmeleri (kulaklık/kilit ekranı): YouTube'un pause/stop
      işleyicisi çağrılırsa bu bir KULLANICI duraklatmasıdır; inject.js

@@ -1,5 +1,23 @@
 # Sürüm Geçmişi
 
+## v1.19.5 — 10 Aralık 2026
+- **Shorts izlerken sayfa kendiliğinden yenileniyordu:** boş sayfa bekçisi
+  (v1.19.2) sayfayı yalnız `ytm-app` içindeki yazıya bakarak "çizilmemiş"
+  sayıyordu; Shorts'ta oynatıcı ve yazılar o bölümün dışında olduğu için
+  Shorts sayfası hep boş görünüyordu. Sayfa yüklendikten sonraki 30 saniye
+  içinde Shorts açıksa sayfa 33 saniye arayla üç kez yenileniyordu. Artık
+  sayfa yalnız iskelet hâlindeyse (yazı da yok, öğe de yok) boş sayılır.
+- **Ön script artık WebView'in belge-başlangıcı betiği:** betik her sayfada
+  WebView tarafından, sayfanın kodundan önce çalıştırılır. Önceden sayfa
+  ikinci kez indirilip içine gömülüyordu; bu indirme takılınca sayfa ön
+  scriptsiz açılıyor ve o oturumda reklamlar başlıyordu (her biri sessize
+  alınıp birkaç saniyede geçiliyordu). Yeni yolda ayrı indirme yok; sayfayı
+  WebView kendi ağıyla açıyor. Bunu desteklemeyen eski WebView'lerde eski yol
+  yedek olarak kalır; orada ön scriptsiz açılan sayfa bir kez yeniden yüklenir.
+- Yan etki: yeni yolda YouTube'un kendi güvenlik başlıkları (CSP, Trusted
+  Types) yürürlükte; uygulamanın sayfa betiği buna uyduruldu.
+- JS testleri tek komutla: `node app/src/test/js/run-all.js`.
+
 ## v1.19.4 — 3 Aralık 2026
 - **Oynatma listesinde sıralama:** mobil YouTube sitesi kendi liste sayfasında
   video eklemeye ve kaldırmaya izin veriyor ama sıralamayı hiç sunmuyor.

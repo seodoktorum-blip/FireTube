@@ -66,6 +66,8 @@ function makePage(opts) {
     querySelector(sel) {
       if (sel === 'video') return page.video;
       if (sel === '#movie_player') return page.player;
+      // testin verdiği ek öğeler (ör. 'ytm-app')
+      if (opts.elements && Object.prototype.hasOwnProperty.call(opts.elements, sel)) return opts.elements[sel];
       return null;
     },
     querySelectorAll() { return []; },

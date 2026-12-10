@@ -105,6 +105,18 @@ final class AdFilter {
                 + (uboKeys.isEmpty() ? "" : "window.__FIRE_UBO_KEYS=" + uboKeys + ";");
     }
 
+    /* Ön script'in belge başında köprüden okuduğu anahtarlar (BootData):
+       doğrulanmış JSON dizi metni ya da null. */
+    String adKeysJson() {
+        Rules r = rules;
+        return r != null ? r.adKeysJs : null;
+    }
+
+    String uboKeysJson() {
+        String u = uboKeys;
+        return u.isEmpty() ? null : u;
+    }
+
     /* Açık sayfadaki ön script'e güncel anahtarları iten JS. */
     String setKeysScript() {
         Rules r = rules;

@@ -35,7 +35,13 @@
   function run(name, fn) {
     try { fn(); } catch (e) { reportError(name, e); }
   }
-  if (!window.__firePre && /(^|\.)youtube\.com$/.test(location.hostname)) say('UYARI: ön script yok (sayfa yeniden yazılamadı) — reklam verisi temizlenmiyor');
+  /* Ön scriptsiz açılan YouTube sayfası oturum boyunca reklam verisi alır
+     (4 Ara 22:26: belge indirilemedi, WebView kendi yükledi; 3 reklam başladı).
+     Android'e bildirilir: sayfayı bir kez yeniden yükler (5 dk'da en çok bir). */
+  if (!window.__firePre && /(^|\.)youtube\.com$/.test(location.hostname)) {
+    say('UYARI: ön script yok — reklam verisi temizlenmiyor');
+    try { if (window.FireTube && window.FireTube.noPreinject) window.FireTube.noPreinject(); } catch (e) {}
+  }
 
   /* Ekran kapanınca Android sayfayı "gizli" işaretler ve YouTube oynatıcısı
      kendini duraklatır. Sayfaya her zaman görünür olduğunu söylüyoruz; böylece
@@ -756,7 +762,9 @@
       var it = del.cloneNode(true);
       it.setAttribute('data-uyku-tasi', mv[0]);
       var ic = it.querySelector('c3-icon');
-      if (ic) ic.innerHTML = ''; // simge yok; boşluğu hizayı korur
+      // simge yok (boşluğu hizayı korur). innerHTML kullanılmaz: YouTube'un
+      // Trusted Types kuralı metin atamasını reddeder
+      while (ic && ic.firstChild) ic.removeChild(ic.firstChild);
       var tx = it.querySelector('[role="text"]') || it.querySelector('button') || it;
       tx.textContent = mv[1];
       it.addEventListener('click', function (ev) {
@@ -1564,6 +1572,12 @@
       run('acilisbekcisi', function () {
         var app = q('ytm-app');
         if (!app || (app.innerText || '').trim().length > 20) return;
+        // Yazı olmaması tek başına "çizilmedi" demek değil: Shorts'ta oynatıcı
+        // ve yazılar ytm-app'in DIŞINDA (#player-container-id) — metin 0 ama
+        // 73 öğe (ölçüm). Bekçi Shorts izlenirken sayfayı 33 sn arayla 3 kez
+        // yeniliyordu (4 Ara 04:14). Çizilmemiş sayfada yalnız iskelet vardır
+        // (ölçüm: 5 öğe; üst çubuk çizilince 39).
+        if (app.querySelectorAll('*').length >= 20) return;
         var g = window.ytcsi && ytcsi.gt && ytcsi.gt();
         var ticks = g && g.tick ? Object.keys(g.tick) : [];
         uykuReload('UYARI: YouTube sayfası 30 sn içinde çizilmedi (son adım: ' + (ticks[ticks.length - 1] || '?') + ')');

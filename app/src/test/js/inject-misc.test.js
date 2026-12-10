@@ -85,4 +85,18 @@ const { makePage, makeVideo, makePlayer } = require('./harness');
   assert.strictEqual(h.said(/^geçiş: /).length, 0, 'aynı video yeniden oynayınca yazılmamalı');
 }
 
+// 6) Ön scriptsiz açılan YouTube sayfası Android'e bildirilir (bir kez yeniden yüklenir);
+//    ön script varken bildirilmez. 4 Ara 22:26: sayfa ön scriptsiz kaldı, oturumda 3 reklam başladı
+{
+  let told = 0;
+  makePage({ url: 'https://m.youtube.com/', bridge: { noPreinject() { told++; } } });
+  assert.strictEqual(told, 1, 'ön script yoksa bildirilmeli');
+  told = 0;
+  makePage({ url: 'https://m.youtube.com/', bridge: { noPreinject() { told++; } }, globals: { __firePre: true } });
+  assert.strictEqual(told, 0, 'ön script varken bildirilmemeli');
+  told = 0;
+  makePage({ url: 'https://accounts.google.com/signin', bridge: { noPreinject() { told++; } } });
+  assert.strictEqual(told, 0, 'YouTube dışı sayfada bildirilmemeli');
+}
+
 console.log('inject-misc.test.js: tüm testler geçti');

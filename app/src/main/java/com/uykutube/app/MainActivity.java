@@ -80,7 +80,15 @@ public class MainActivity extends Activity {
     volatile boolean videoPlaying = false;
     private boolean screenReleased = false;
     // Android TV kutusu: kumanda gezinmesi; sayfa CSS tam ekranını bildirir
-    private boolean isTv = false;
+    private volatile boolean isTv = false; // köprü iş parçacığından da okunur (Bridge.boot)
+    /* Ön script WebView'in belge başlangıcı betiği olarak kayıtlı mı
+       (WebViewCompat.addDocumentStartJavaScript). Kayıtlıysa belge yeniden
+       yazılmaz: sayfayı WebView kendi ağıyla yükler, betik her belgede sayfanın
+       kodundan önce çalışır. Değilse (eski WebView: TV kutusu) belge ikinci kez
+       indirilip betik <head>'e gömülür. */
+    private volatile boolean docStartScript = false;
+    private static boolean docStartLogged = false;
+    private long lastNoPreReloadAt = 0;
     private boolean tvFullscreen = false;
 
     // internet kesintisi: ana sayfa yüklenemezse geri çekilmeli yeniden deneme
@@ -634,7 +642,7 @@ public class MainActivity extends Activity {
                 // Ana belge (HTML) isteklerini kendimiz indirip <head>'in başına
                 // preinject.js gömeriz: script YouTube'un kodundan ÖNCE çalışır ve
                 // player verisinden reklam alanlarını siler (masaüstü eklenti tekniği).
-                if (mainDoc && preinjectSrc != null) {
+                if (mainDoc && preinjectSrc != null && !docStartScript) {
                     if (host.endsWith("youtube.com") && !us.contains("/embed/")) {
                         WebResourceResponse rewritten = rewriteHtml(us);
                         if (rewritten != null) return rewritten;
@@ -773,6 +781,7 @@ public class MainActivity extends Activity {
         chromeClient = new MyChromeClient();
         web.setWebChromeClient(chromeClient);
         web.addJavascriptInterface(new Bridge(), "FireTube");
+        registerDocStartScript();
         lastStatusAt = System.currentTimeMillis();
         webBox.addView(web, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -783,6 +792,51 @@ public class MainActivity extends Activity {
        video kaldığı yerden devam eder). */
     public void appLog(String m) {
         AppLog.write(this, m);
+    }
+
+    /* Ön script'i belge başlangıcı betiği olarak kaydeder. Belgeyi ikinci kez
+       kendimiz indirip yeniden yazma yolu gece ağ sorunlarında betiksiz sayfa
+       bırakabiliyordu (24 Eki, 14 Kas, 4 Ara: DNS 12 sn yanıt vermedi → o oturumda
+       3 reklam başladı); çerez, yönlendirme ve güvenlik başlıklarını da elle
+       taşıyordu. Bu yolda YouTube'un kendi başlıkları (CSP, Trusted Types)
+       yürürlüktedir. */
+    private void registerDocStartScript() {
+        docStartScript = false;
+        String why = "WebView desteklemiyor";
+        if (preinjectSrc != null) {
+            try {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                        androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    java.util.Set<String> origins = new java.util.HashSet<>(
+                            java.util.Arrays.asList("https://youtube.com", "https://*.youtube.com"));
+                    androidx.webkit.WebViewCompat.addDocumentStartJavaScript(web, preinjectSrc, origins);
+                    docStartScript = true;
+                }
+            } catch (Throwable e) {
+                why = String.valueOf(e);
+            }
+        }
+        if (!docStartLogged) {
+            docStartLogged = true;
+            appLog("ON-SCRIPT: " + (docStartScript ? "belge başlangıcı betiği (WebView)"
+                    : "belge yeniden yazılarak (" + why + ")"));
+        }
+    }
+
+    /* Sayfa ön scriptsiz açıldı (inject.js bildirir): bir kez yeniden yüklenir,
+       5 dakikada en çok bir (yeniden yükleme de betiksiz kalırsa döngü olmasın). */
+    private void reloadForPreinject() {
+        if (web == null || isFinishing() || isDestroyed()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastNoPreReloadAt != 0 && now - lastNoPreReloadAt < 5 * 60_000L) {
+            appLog("ON-SCRIPT: sayfa yine ön scriptsiz — az önce yeniden yüklendi, bırakıldı");
+            return;
+        }
+        lastNoPreReloadAt = now;
+        appLog("ON-SCRIPT: sayfa ön scriptsiz açıldı — bir kez yeniden yükleniyor");
+        bridgeHandler.postDelayed(() -> {
+            if (web != null && !isFinishing() && !isDestroyed()) web.reload();
+        }, 1500);
     }
 
     /* --- Ana belge bekleme durumu ---
@@ -1063,6 +1117,22 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) Toast.makeText(MainActivity.this, m, Toast.LENGTH_SHORT).show();
             });
+        }
+
+        // Ön script'in belge başında okuduğu veri (JSON): TV bayrağı, güncel
+        // reklam anahtarları, önceki duraklatma. Köprü iş parçacığında çalışır.
+        @JavascriptInterface
+        public String boot() {
+            AdFilter f = filter;
+            return BootData.json(isTv, prefTvCaptions,
+                    f != null ? f.adKeysJson() : null, f != null ? f.uboKeysJson() : null,
+                    PlaybackService.isHoldPaused(), PlaybackService.holdOwner());
+        }
+
+        // inject.js: YouTube sayfası ön scriptsiz açıldı
+        @JavascriptInterface
+        public void noPreinject() {
+            runOnUiThread(MainActivity.this::reloadForPreinject);
         }
 
         // Belge geldi: ön script <head>'in başında, inject.js kurulurken çağırır

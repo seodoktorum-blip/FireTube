@@ -10,8 +10,8 @@ android {
         applicationId = "com.uykutube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.19.4"
+        versionCode = 26
+        versionName = "1.19.5"
     }
 
     buildTypes {
@@ -33,6 +33,9 @@ android {
 dependencies {
     // aşağı çekerek yenileme göstergesi
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // ön script'i belge başlangıcı betiği olarak kaydetmek için
+    // (WebViewCompat.addDocumentStartJavaScript)
+    implementation("androidx.webkit:webkit:1.14.0")
 
     // birim testleri (JVM): ayrıştırıcılar; Android'in org.json'u testte stub
     // olduğu için gerçeği eklenir

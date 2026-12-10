@@ -12,7 +12,7 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 
 - **Reklam engelleme (üç katman):**
   1. **Ağ:** reklam/izleyici altyapısı engellenir (doubleclick, googlesyndication, pagead vb.; 6 ABP topluluk listesi ve `rules.json` desenleri).
-  2. **Veri:** ön script, YouTube'un kodundan önce çalışıp oynatıcı verisinden reklam alanlarını siler; reklam oynatıcıya hiç ulaşmaz. Reklam anahtarları uBlock topluluk listesinden ve `rules.json`'dan gelir, APK kurmadan güncellenir.
+  2. **Veri:** ön script, YouTube'un kodundan önce çalışıp oynatıcı verisinden reklam alanlarını siler; reklam oynatıcıya hiç ulaşmaz. Betik WebView'in belge-başlangıcı betiği olarak kayıtlıdır: her sayfada kendiliğinden, sayfanın kodundan önce çalışır. Reklam anahtarları uBlock topluluk listesinden ve `rules.json`'dan gelir, APK kurmadan güncellenir.
   3. **Oynatıcı:** yine de sızan reklam **anında** (medya olayları + oynatıcı gözlemcisi) yakalanır: **sesi kısılır, 16x hıza çekilir**, ileri sarılır, "Atla" düğmesine otomatik basılır. En kötü senaryoda bile reklam seni sesle uyandıramaz.
   - Reklamın *medya akışını* ağdan engellemek oynatıcıyı kilitlediği için bilinçli olarak **yapılmıyor** (denedik, simsiyah ekrandan ibaret kaldı 🙃).
 - **Akışta yalnız videolar:** topluluk gönderileri, anketler, anket/geri bildirim kutuları, oyunlar (Playables) ve tanıtım bantları akıştan gizlenir. Videolar ve Shorts kalır; bir kanalın kendi Gönderiler sekmesine dokunulmaz.
@@ -37,8 +37,8 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 - Video motoru (renderer) çökerse WebView sıfırdan kurulur, video kaldığı yerden devam eder. Ekran siyah kalmaz.
 - Sayfa 2 dakika yanıt vermezse aynı kurtarma devreye girer.
 - Akış takılınca önce dürtülür, 2,5 dakikada düzelmezse sayfa yenilenir.
-- **Boş sayfa bekçisi:** YouTube sayfası 30 saniye içinde çizilmezse takıldığı adım günlüğe yazılır ve sayfa yenilenir.
-- Sayfa açılırken bağlantı kurulamaz ya da koparsa ön script birkaç saniye arayla yeniden denenir (ön scriptsiz sayfa reklam verisi alır). Belge 12 saniyede gelmezse WebView'in kendi yüklemesine bırakılır.
+- **Boş sayfa bekçisi:** YouTube sayfası 30 saniye içinde hiç çizilmezse (yalnız iskelet kalırsa) takıldığı adım günlüğe yazılır ve sayfa yenilenir.
+- **Eski WebView'lerde** (belge-başlangıcı betiğini desteklemeyenler; ör. test TV kutusu) ön script, sayfa ikinci kez indirilip içine gömülerek eklenir. Orada bağlantı kurulamaz ya da koparsa birkaç saniye arayla yeniden denenir, belge 12 saniyede gelmezse WebView'in kendi yüklemesine bırakılır ve ön scriptsiz açılan sayfa bir kez yeniden yüklenir.
 - **Bağlantı bekleniyor:** sayfa 6 saniyede gelmezse 🛡 rozetinde "bağlanıyor…" ve kısa bir uyarı görünür; 45 saniyede gelmezse yükleme baştan denenir. Sunucu hatasında (5xx) da yeniden denenir.
 - **Ölü oynatıcı bekçisi:** izleme sayfasında video hiç yüklenmeden kalırsa önce oynatıcıya "oynat" denir, 60 saniyede sayfa kaldığı saniyeden yenilenir (aynı video için en çok 2 kez).
 - Video bittikten sonra kurtarma gerekirse sayfa duraklatılmış açılır (bitmiş video gece yeniden çalmaz).
@@ -47,8 +47,8 @@ A minimal, ad-free YouTube player for people who fall asleep listening to videos
 
 ### Hız ve pil
 
-- **Daha hızlı açılış:** sayfa HTML'i sıkıştırılmış iner ve tamamı inmeden WebView'e akar (TV kutusunda ilk görüntü 11,8 sn'den 6,4 sn'ye indi). Reklam listeleri açılışta düşük öncelikle işlenir.
-- **Ekran kapalıyken 144p:** ekran kapalıyken ya da uygulama arka plandayken video en düşük kaliteye iner (ölçümde ekran kapalıyken de saniyede ~30 kare çözülüyordu): daha az pil ve veri, zayıf ağda daha az takılma. Ekran açılınca (kilidi açmadan) senin kalite ayarın birebir geri gelir. Menüden kapatılabilir.
+- **Daha hızlı açılış:** sayfayı WebView kendi ağıyla açar; ön script için ayrıca indirme yapılmaz. Eski WebView'lerde sayfa HTML'i sıkıştırılmış iner ve tamamı inmeden WebView'e akar (TV kutusunda ilk görüntü 11,8 sn'den 6,4 sn'ye indi). Reklam listeleri açılışta düşük öncelikle işlenir.
+- **Ekran kapalıyken 144p:** ekran kapalıyken ya da uygulama arka plandayken video en düşük kaliteye iner (ölçümde ekran kapalıyken de saniyede ~30 kare çözülüyordu): daha az pil ve veri, zayıf ağda daha az takılma. Ekran açılınca senin kalite ayarın birebir geri gelir (uygulama öndeyse hemen, kilit ekranında 10 saniye sonra: bildirimle kısa süre yanan ekran kaliteyi oynatmaz). Menüden kapatılabilir.
 - **Arka planda dondurma:** video çalmıyorken uygulama arka plandaysa (servis kapandıktan sonra) sayfa dondurulur, işlemci ve pil harcamaz; uygulamaya dönünce kaldığı gibi açılır.
 - Ekran kapalıyken ya da uygulama arka plandayken sayfadaki sık denetimler durur; denetimi saniyede bir Android tarafı yürütür.
 
@@ -93,9 +93,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 Testler:
 
 ```
-./gradlew :app:testDebugUnitTest      # kurallar, filtreler, SponsorBlock, alan adları, HTML, tema çerezi (JUnit)
-node app/src/test/js/preinject.test.js # ön script reklam temizliği (Node)
-node app/src/test/js/inject-stall.test.js # takılma bekçisi (Node)
+./gradlew :app:testDebugUnitTest   # kurallar, filtreler, SponsorBlock, alan adları, HTML, tema çerezi, belge indirme kuralları, açılış verisi (JUnit)
+node app/src/test/js/run-all.js    # ön script ve sayfa betiği: reklam temizliği, bekçiler, liste sıralama (Node)
 ```
 
 Çıktı debug anahtarıyla imzalanır (kişisel kullanım için kurulabilir).
@@ -109,7 +108,7 @@ node app/src/test/js/inject-stall.test.js # takılma bekçisi (Node)
 
 | Dosya | İş |
 |---|---|
-| `app/src/main/java/com/uykutube/app/MainActivity.java` | WebView, istek engelleme, ana HTML'e ön script gömme (`rewriteHtml`, çerez/yönlendirme, akış), arayüz, kendi kendine iyileşme, arka planda dondurma, TV kipi (tuşlar, Geri, fare kipi) |
+| `app/src/main/java/com/uykutube/app/MainActivity.java` | WebView, istek engelleme, ön script'in belge-başlangıcı betiği olarak kaydı (eski WebView'de ana HTML'e gömme: `rewriteHtml`, çerez/yönlendirme, akış), "bağlantı bekleniyor" bildirimi, arayüz, kendi kendine iyileşme, arka planda dondurma, TV kipi (tuşlar, Geri, fare kipi) |
 | `app/src/main/java/com/uykutube/app/PlaybackService.java` | Ekran kapalıyken ses (wake lock), uyku zamanlayıcısı, telefon/kulaklık duraklatması, bildirim ve MediaSession, yerel tick ile sayfa denetimi, donuk-renderer bekçisi |
 | `app/src/main/java/com/uykutube/app/AdFilter.java` | Reklam engelleme verisi: kurallar, ağ desenleri, ABP domain kümeleri, uBlock anahtarları (disk + ağdan tazeleme) |
 | `app/src/main/java/com/uykutube/app/Rules.java` | `rules.json` ayrıştırma/doğrulama, sürüm seçimi (GitHub ↔ adb ↔ önbellek) |
@@ -118,9 +117,12 @@ node app/src/test/js/inject-stall.test.js # takılma bekçisi (Node)
 | `app/src/main/java/com/uykutube/app/Hosts.java` | Uygulamada kalacak alan adları (YouTube, Google ülke alan adları, medya) |
 | `app/src/main/java/com/uykutube/app/HtmlHead.java` | Akış hâlindeki HTML'de `<head>` konumunu bayt düzeyinde bulma |
 | `app/src/main/java/com/uykutube/app/YtPref.java` | YouTube `PREF` çerezinde koyu tema biti |
+| `app/src/main/java/com/uykutube/app/BootData.java` | Ön script'in her belgede köprüden okuduğu açılış verisi (TV bayrağı, reklam anahtarları, önceki duraklatma) |
+| `app/src/main/java/com/uykutube/app/FetchPolicy.java`, `Bounded.java` | Eski WebView yolunda belge indirme: hangi hatada yeniden denenir, toplam süre sınırı |
+| `app/src/main/java/com/uykutube/app/QualityMode.java`, `Recovery.java` | Ekran kapalı kalite kipi kararı; kurtarmada bitmiş videonun duraklatılmış açılması |
 | `app/src/main/java/com/uykutube/app/AppLog.java` | Kalıcı teşhis günlüğü (`files/uyku.log`) |
 | `app/src/main/assets/preinject.js` | YouTube kodundan ÖNCE çalışır: player verisinden reklam alanlarını derin temizler (`ytInitialPlayerResponse` tuzağı, fetch/JSON.parse sarmalayıcı); TV'de YouTube kısayollarını kapatan tuş kapısı |
-| `app/src/main/assets/inject.js` | Sayfa yüklenince: sızan reklamı yakalama (sessize al + 16x + ileri sar + atla), otomatik devam, akış takılması kurtarma, görünürlük korusu, SponsorBlock atlama, video dışı öğeleri gizleme, açılış bekçisi; TV gezinmesi, tam ekran ve alt yazı |
+| `app/src/main/assets/inject.js` | Sayfa yüklenince: sızan reklamı yakalama (sessize al + 16x + ileri sar + atla), otomatik devam, akış takılması kurtarma, ölü oynatıcı bekçisi, görünürlük korusu, SponsorBlock atlama, video dışı öğeleri gizleme, açılış bekçisi, oynatma listesinde sıralama; TV gezinmesi, tam ekran ve alt yazı |
 | `rules.json` | Uzaktan güncellenen kurallar (reklam anahtarları, ağ desenleri, ABP liste adresleri) — APK kurmadan güncellenir; `update-filters.bat` ile adb'den anında itilebilir |
 
 Sürüm ayrıntıları: [CHANGELOG.md](CHANGELOG.md)
@@ -138,7 +140,7 @@ Bu uygulama kişisel kullanım için yazılmış, YouTube mobil sitesini görün
 **FireTube** is a minimal Android WebView-based YouTube player built for one purpose: falling asleep to videos without being woken up by ads. It runs on phones and, with a remote, on Android TV boxes.
 
 **Ads and feed**
-- **Three-layer ad handling:** network-level blocking of ad/tracking infrastructure (ABP community lists plus `rules.json` patterns), a pre-injected script that strips ad fields from player data before YouTube's own code sees them, and a player-level watchdog that mutes and 16x fast-forwards any ad that still plays. Ad *media* URLs are deliberately never blocked — returning empty responses for them wedges the player (learned the hard way).
+- **Three-layer ad handling:** network-level blocking of ad/tracking infrastructure (ABP community lists plus `rules.json` patterns), a script registered as a WebView document-start script that strips ad fields from player data before YouTube's own code sees them (on WebViews without that feature the page HTML is rewritten instead), and a player-level watchdog that mutes and 16x fast-forwards any ad that still plays. Ad *media* URLs are deliberately never blocked — returning empty responses for them wedges the player (learned the hard way).
 - **Videos only in the feed:** community posts, polls, surveys, Playables games and promo banners are hidden. Videos and Shorts stay; a channel's own Posts tab is left alone.
 - **SponsorBlock:** sponsor reads, self-promotion and "subscribe" reminders are skipped using the community database. Only the first 4 characters of the video ID's hash are sent. Can be turned off in the menu.
 - **Dark theme** on every device, including old WebViews, unless you explicitly chose the light theme on YouTube.
@@ -151,12 +153,13 @@ Bu uygulama kişisel kullanım için yazılmış, YouTube mobil sitesini görün
 - **Notification and lock-screen controls:** play/pause, +15 min, Stop, with title, channel and remaining time.
 
 **Self-healing**
-- Renderer crashes, frozen pages, stalled streams and pages that never draw are detected and recovered automatically, resuming from the same second and unmuted — with a rate limiter (3 reloads per 10 minutes) so recovery itself can never loop.
+- Renderer crashes, frozen pages, stalled streams, players that never load a video and pages that never draw are detected and recovered automatically, resuming from the same second and unmuted — with a rate limiter (3 reloads per 10 minutes) so recovery itself can never loop.
+- If a page takes more than 6 seconds to arrive, the 🛡 badge shows a "connecting" note; after 45 seconds the load is retried.
 - MIUI/HyperOS may kill the video engine once a night while the screen is off, regardless of battery exemptions; the app resumes within seconds.
 
 **Speed and battery**
-- The page HTML is fetched compressed and streamed into the WebView, so first paint comes earlier (11.8 s → 6.4 s on the test TV box).
-- 144p while the screen is off or the app is in the background; your quality setting returns exactly when the screen comes back on. Can be turned off in the menu.
+- Pages load through the WebView's own network stack with no extra download for the script. On old WebViews the page HTML is fetched compressed and streamed into the WebView, so first paint comes earlier (11.8 s → 6.4 s on the test TV box).
+- 144p while the screen is off or the app is in the background; your quality setting returns exactly when the screen comes back on (at once if the app is in front, after 10 seconds on the lock screen). Can be turned off in the menu.
 - A paused page in the background is frozen so it stops using CPU.
 
 **Android TV box (remote)**
@@ -169,6 +172,6 @@ Bu uygulama kişisel kullanım için yazılmış, YouTube mobil sitesini görün
 - **Lighter on weak boxes:** CSS animations are made instant (idle CPU on the home page: 29% → 9%), feed previews don't play.
 - The app has no Leanback launcher entry, so it may not appear in the app list on devices that use the Android TV home screen. If the box's clock is wrong, YouTube won't open: turn on automatic date and time.
 
-Also: Google sign-in stays inside the app, pull-to-refresh, persistent diagnostic log (`files/uyku.log`). See [CHANGELOG.md](CHANGELOG.md) (Turkish) for version details.
+Also: playlist reordering on your own playlists (move to top / up / down / bottom in a video's menu — the mobile site has no reordering), Google sign-in stays inside the app, pull-to-refresh, persistent diagnostic log (`files/uyku.log`). See [CHANGELOG.md](CHANGELOG.md) (Turkish) for version details.
 
 Requires Android 8+. MIT licensed. Personal-use project; you are responsible for complying with YouTube's Terms of Service.
